@@ -517,6 +517,9 @@ static void YTMACECollectPlaylistJSON(id node, NSMutableArray<NSDictionary *> *i
     }
     if (![node isKindOfClass:NSDictionary.class]) return;
     if (node[@"compactVideoModel"] != nil) return;
+    // Sort and filter chips (Liked Music) reload the list as a filtered view;
+    // their tokens aren't the next page.
+    if (node[@"browseSectionListReloadEndpoint"] != nil) return;
     NSDictionary *context = node[@"videoWithContextModel"];
     if ([context isKindOfClass:NSDictionary.class]) {
         id url = nil;

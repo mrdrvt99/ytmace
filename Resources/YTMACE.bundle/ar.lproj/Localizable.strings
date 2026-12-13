@@ -1403,3 +1403,7 @@ This requires a YouTube restart to take effect." = "✅ سيتم تثبيت آل
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "يتيح لشريط الصوت تجاوز 100%. يعمل سحب تعزيز الصوت بدون هذا الخيار.";
 "Background play, no ads, PiP, speed and sleep timer." = "تشغيل في الخلفية، بلا إعلانات، صورة داخل صورة، السرعة ومؤقت النوم.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "سمة فاتحة، OLED، علامات التبويب، القوائم وLiquid Glass.";
+"Paused" = "متوقف مؤقتًا";
+"Start From Beginning" = "البدء من البداية";
+"Play downloads from the start instead of where you left off." = "تشغيل التنزيلات من البداية بدلاً من حيث توقفت.";
+"YTMACE Compact" = "YTMACE مضغوط";

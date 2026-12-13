@@ -1386,3 +1386,7 @@ This requires a YouTube restart to take effect." = "✅ Los hooks de recuperaci�
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "La barra de volumen puede pasar del 100 %. Deslizar con Aumento de volumen funciona sin esto.";
 "Background play, no ads, PiP, speed and sleep timer." = "Reproducción en segundo plano, sin anuncios, PiP, velocidad y temporizador.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Tema claro, OLED, pestañas, menús y Liquid Glass.";
+"Paused" = "En pausa";
+"Start From Beginning" = "Empezar desde el principio";
+"Play downloads from the start instead of where you left off." = "Reproduce las descargas desde el inicio en vez de donde lo dejaste.";
+"YTMACE Compact" = "YTMACE compacta";

@@ -1403,3 +1403,7 @@ Wird erst nach einem Neustart von YouTube wirksam.";
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "Die Lautstärkeleiste kann über 100 % gehen. Ein Wischen mit Lautstärke-Boost funktioniert auch ohne dies.";
 "Background play, no ads, PiP, speed and sleep timer." = "Hintergrundwiedergabe, keine Werbung, Bild-in-Bild, Tempo und Sleep-Timer.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Helles Design, OLED, Tabs, Menüs und Liquid Glass.";
+"Paused" = "Pausiert";
+"Start From Beginning" = "Von vorne starten";
+"Play downloads from the start instead of where you left off." = "Downloads von Anfang an abspielen statt dort, wo du aufgehört hast.";
+"YTMACE Compact" = "YTMACE Kompakt";

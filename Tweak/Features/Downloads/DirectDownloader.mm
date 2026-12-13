@@ -31,6 +31,7 @@ BOOL YTMACETVDownloadsEnabled(void) {
 
 @interface YTMACEDirectTask ()
 @property(atomic, assign) BOOL cancelled;
+@property(atomic, assign) BOOL paused;
 @property(atomic, strong) NSURLSessionTask *currentTask;
 @end
 
@@ -39,7 +40,23 @@ BOOL YTMACETVDownloadsEnabled(void) {
     self.cancelled = YES;
     [self.currentTask cancel];
 }
+
+- (void)pause {
+    if (self.cancelled) return;
+    self.paused = YES;
+    [self.currentTask cancel];
+}
+
+- (void)resume {
+    self.paused = NO;
+}
 @end
+
+// Blocks the download thread while paused. NO if cancelled meanwhile.
+static BOOL YTMACEDirectWaitWhilePaused(YTMACEDirectTask *task) {
+    while (task.paused && !task.cancelled) [NSThread sleepForTimeInterval:0.2];
+    return !task.cancelled;
+}
 
 static NSError *YTMACEDirectError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"YTMACEDirect" code:code
@@ -299,6 +316,7 @@ static YTMACEStreamOption *YTMACEDirectMatch(NSArray<YTMACEStreamOption *> *opti
     int64_t offset = 0;
     BOOL finished = NO;
     while (!finished) {
+        YTMACEDirectWaitWhilePaused(self.task);
         if (self.task.cancelled) {
             [handle closeFile];
             if (error != NULL) *error = [NSError errorWithDomain:NSURLErrorDomain
@@ -327,6 +345,14 @@ static YTMACEStreamOption *YTMACEDirectMatch(NSArray<YTMACEStreamOption *> *opti
             if (ok) {
                 chunk = data;
                 break;
+            }
+            if (self.task.paused && !self.task.cancelled) {
+                // Pause dropped this chunk; fetch it again once resumed, without using up a retry.
+                YTMACEDownloadLog(self.identifier, @"direct paused itag=%ld offset=%lld", (long)current.itag, offset);
+                if (!YTMACEDirectWaitWhilePaused(self.task)) break;
+                YTMACEDownloadLog(self.identifier, @"direct resumed itag=%ld offset=%lld", (long)current.itag, offset);
+                attempt -= 1;
+                continue;
             }
             YTMACEDownloadLog(self.identifier, @"direct chunk retry itag=%ld offset=%lld http=%ld error=%@",
                 (long)current.itag, offset, (long)status, fetchError.localizedDescription ?: @"none");

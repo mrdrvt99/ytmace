@@ -1360,3 +1360,7 @@
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "Смуга гучності може перевищувати 100%. Свайп «Підсилення гучності» працює і без цього.";
 "Background play, no ads, PiP, speed and sleep timer." = "Фонове відтворення, без реклами, PiP, швидкість і таймер сну.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Світла тема, OLED, вкладки, меню та Liquid Glass.";
+"Paused" = "Призупинено";
+"Start From Beginning" = "Відтворювати з початку";
+"Play downloads from the start instead of where you left off." = "Відтворювати завантаження з початку, а не з місця зупинки.";
+"YTMACE Compact" = "YTMACE компактна";

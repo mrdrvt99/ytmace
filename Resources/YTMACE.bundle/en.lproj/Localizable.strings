@@ -1420,3 +1420,7 @@ This requires a YouTube restart to take effect.";
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "Lets the volume bar go past 100%. A Volume Boost swipe works without this.";
 "Background play, no ads, PiP, speed and sleep timer." = "Background play, no ads, PiP, speed and sleep timer.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Light theme, OLED, tabs, menus and Liquid Glass.";
+"Paused" = "Paused";
+"Start From Beginning" = "Start From Beginning";
+"Play downloads from the start instead of where you left off." = "Play downloads from the start instead of where you left off.";
+"YTMACE Compact" = "YTMACE Compact";

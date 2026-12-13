@@ -1403,3 +1403,7 @@ This requires a YouTube restart to take effect." = "✅ Восстановлен
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "Полоса громкости может превышать 100%. Свайп «Усиление громкости» работает и без этого.";
 "Background play, no ads, PiP, speed and sleep timer." = "Фоновое воспроизведение, без рекламы, PiP, скорость и таймер сна.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Светлая тема, OLED, вкладки, меню и Liquid Glass.";
+"Paused" = "Пауза";
+"Start From Beginning" = "Воспроизводить с начала";
+"Play downloads from the start instead of where you left off." = "Воспроизводить загрузки с начала, а не с места остановки.";
+"YTMACE Compact" = "YTMACE компактная";

@@ -1361,3 +1361,7 @@
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "A barra de volume pode passar de 100%. Um deslize de Reforço de volume funciona sem isso.";
 "Background play, no ads, PiP, speed and sleep timer." = "Reprodução em segundo plano, sem anúncios, PiP, velocidade e timer.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Tema claro, OLED, abas, menus e Liquid Glass.";
+"Paused" = "Pausado";
+"Start From Beginning" = "Começar do início";
+"Play downloads from the start instead of where you left off." = "Reproduz downloads do início em vez de onde você parou.";
+"YTMACE Compact" = "YTMACE compacta";

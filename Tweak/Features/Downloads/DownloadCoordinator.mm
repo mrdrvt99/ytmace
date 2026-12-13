@@ -333,6 +333,19 @@ void YTMACESaveVideoToPhotosFile(NSURL *url,
         YTMACEDownloadProgressView.sharedView.retryHandler = ^(NSString *identifier) {
             [weakSelf retryJobWithIdentifier:identifier];
         };
+        YTMACEDownloadProgressView.sharedView.pauseHandler = ^BOOL(NSString *identifier, BOOL paused) {
+            YTMACEDownloadJob *job = weakSelf.activeJobs[identifier];
+            if (job == nil || job.cancelled) return NO;
+            if (job.sabrTask != nil) {
+                if (paused) [job.sabrTask pause]; else [job.sabrTask resume];
+                return YES;
+            }
+            if (job.directTask != nil) {
+                if (paused) [job.directTask pause]; else [job.directTask resume];
+                return YES;
+            }
+            return NO;
+        };
         YTMACEDownloadProgressView.sharedView.cancelHandler = ^(NSString *identifier) {
             YTMACEDownloadJob *job = weakSelf.activeJobs[identifier];
             if (job != nil && job.sabrTask == nil && job.task == nil && job.directTask == nil) {

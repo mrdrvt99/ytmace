@@ -1403,3 +1403,7 @@ Cần khởi động lại YouTube để có hiệu lực.";
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "Thanh âm lượng có thể vượt quá 100%. Vuốt Tăng âm lượng vẫn hoạt động khi tắt mục này.";
 "Background play, no ads, PiP, speed and sleep timer." = "Phát nền, không quảng cáo, PiP, tốc độ và hẹn giờ ngủ.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Giao diện sáng, OLED, tab, menu và Liquid Glass.";
+"Paused" = "Đã tạm dừng";
+"Start From Beginning" = "Phát từ đầu";
+"Play downloads from the start instead of where you left off." = "Phát nội dung đã tải từ đầu thay vì từ chỗ bạn dừng.";
+"YTMACE Compact" = "YTMACE thu gọn";

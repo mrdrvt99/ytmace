@@ -559,7 +559,9 @@ static void YTMACEStoreCompleted(NSURL *URL, NSTimeInterval duration,
         [self.player replaceCurrentItemWithPlayerItem:
             [AVPlayerItem playerItemWithURL:URL]];
         [self loadSponsorSegmentsForURL:URL];
-        NSTimeInterval resume = YTMACEStoredResume(URL);
+        // The saved spot still drives the progress bar on the library; this only skips the jump.
+        NSTimeInterval resume = YTMACEFeatureEnabled(@"YTMACE.Preference.Downloads.StartFromBeginning")
+            ? 0.0 : YTMACEStoredResume(URL);
         if (resume > 0.0) {
             [self.player seekToTime:CMTimeMakeWithSeconds(resume, 600)
                     toleranceBefore:kCMTimeZero

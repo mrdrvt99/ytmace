@@ -55,6 +55,9 @@ FOUNDATION_EXPORT void YTMACEBuildNativeOnesieRequest(
 
 @interface YTMACESABRTask : NSObject
 - (void)cancel;
+// Stops after the request in flight; nothing is torn down, so resume re-downloads nothing.
+- (void)pause;
+- (void)resume;
 @end
 
 @interface YTMACESABRDownloader : NSObject

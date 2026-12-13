@@ -390,6 +390,7 @@ static NSString *YTMACEFileDetailsText(NSURL *URL, long long size) {
 @property(nonatomic, strong) UILabel *titleLabel;
 @property(nonatomic, strong) UILabel *statusLabel;
 @property(nonatomic, strong) UIButton *retryButton;
+@property(nonatomic, strong) UIButton *pauseButton;
 @property(nonatomic, strong) UIButton *closeButton;
 @end
 
@@ -436,6 +437,9 @@ static NSString *YTMACEFileDetailsText(NSURL *URL, long long size) {
         [self.retryButton setImage:[UIImage systemImageNamed:@"arrow.clockwise"] forState:UIControlStateNormal];
         [self.retryButton addTarget:self action:@selector(retryTapped) forControlEvents:UIControlEventTouchUpInside];
         [self.cardView addSubview:self.retryButton];
+        self.pauseButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [self.pauseButton addTarget:self action:@selector(pauseTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.cardView addSubview:self.pauseButton];
         self.closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [self.closeButton setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
         [self.closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -456,9 +460,10 @@ static NSString *YTMACEFileDetailsText(NSURL *URL, long long size) {
     self.failedIcon.frame = CGRectMake((thumbWidth - 28.0) * 0.5, (cardHeight - 28.0) * 0.5, 28.0, 28.0);
     self.trackView.frame = CGRectMake(0.0, cardHeight - 3.0, thumbWidth, 3.0);
     self.fillView.frame = CGRectMake(0.0, 0.0, thumbWidth * self.progress, 3.0);
-    CGFloat buttons = self.retryButton.hidden ? 36.0 : 70.0;
+    CGFloat buttons = self.retryButton.hidden && self.pauseButton.hidden ? 36.0 : 70.0;
     self.closeButton.frame = CGRectMake(cardWidth - 36.0, (cardHeight - 32.0) * 0.5, 32.0, 32.0);
     self.retryButton.frame = CGRectMake(cardWidth - 70.0, (cardHeight - 32.0) * 0.5, 32.0, 32.0);
+    self.pauseButton.frame = self.retryButton.frame;
     CGFloat textX = thumbWidth + 12.0;
     CGFloat textWidth = MAX(0.0, cardWidth - textX - buttons - 6.0);
     self.titleLabel.frame = CGRectMake(textX, 2.0, textWidth, 38.0);
@@ -468,6 +473,7 @@ static NSString *YTMACEFileDetailsText(NSURL *URL, long long size) {
 - (void)applyJob:(NSDictionary *)job {
     self.identifier = job[@"identifier"];
     BOOL failed = [job[@"failed"] boolValue];
+    BOOL paused = [job[@"paused"] boolValue];
     self.cardView.backgroundColor = UIColor.clearColor;
     self.thumbnailView.backgroundColor = YTMACEInterfaceSurfaceColor(self.traitCollection);
     self.titleLabel.text = job[@"title"];
@@ -480,8 +486,10 @@ static NSString *YTMACEFileDetailsText(NSURL *URL, long long size) {
     self.percentLabel.hidden = failed;
     self.failedIcon.hidden = !failed;
     self.dimView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:failed ? 0.6 : 0.45];
-    self.fillView.backgroundColor = failed ? UIColor.systemRedColor : YTMACEAccentColor();
+    self.fillView.backgroundColor = failed ? UIColor.systemRedColor
+        : (paused ? UIColor.systemGrayColor : YTMACEAccentColor());
     NSString *status = job[@"stage"];
+    if (paused) status = YTMACELocalized(@"Paused");
     if (failed) {
         NSString *detail = job[@"detail"];
         if (detail.length != 0) status = [NSString stringWithFormat:@"%@ · %@", status, detail];
@@ -499,11 +507,19 @@ static NSString *YTMACEFileDetailsText(NSURL *URL, long long size) {
     self.retryButton.tintColor = UIColor.labelColor;
     self.closeButton.tintColor = UIColor.secondaryLabelColor;
     self.retryButton.hidden = !failed;
+    self.pauseButton.hidden = failed || ![job[@"pausable"] boolValue];
+    self.pauseButton.tintColor = UIColor.labelColor;
+    [self.pauseButton setImage:[UIImage systemImageNamed:paused ? @"play.fill" : @"pause.fill"]
+                      forState:UIControlStateNormal];
     [self setNeedsLayout];
 }
 
 - (void)retryTapped {
     if (self.identifier.length != 0) [YTMACEDownloadProgressView.sharedView retryJob:self.identifier];
+}
+
+- (void)pauseTapped {
+    if (self.identifier.length != 0) [YTMACEDownloadProgressView.sharedView togglePauseJob:self.identifier];
 }
 
 - (void)closeTapped {

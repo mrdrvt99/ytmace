@@ -1403,3 +1403,7 @@ This requires a YouTube restart to take effect." = "✅ 재생 복구 기능이 
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "볼륨 막대가 100%를 넘을 수 있습니다. 볼륨 부스트 스와이프는 이 설정 없이도 작동합니다.";
 "Background play, no ads, PiP, speed and sleep timer." = "백그라운드 재생, 광고 없음, PiP, 속도, 취침 타이머.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "라이트 테마, OLED, 탭, 메뉴, Liquid Glass.";
+"Paused" = "일시정지됨";
+"Start From Beginning" = "처음부터 재생";
+"Play downloads from the start instead of where you left off." = "다운로드를 마지막 위치가 아닌 처음부터 재생합니다.";
+"YTMACE Compact" = "YTMACE 컴팩트";

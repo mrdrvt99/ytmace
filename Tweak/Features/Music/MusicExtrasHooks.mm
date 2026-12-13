@@ -51,6 +51,17 @@ static BOOL YTMACEMusicOLED(void) {
     return YTMACEFeatureEnabled(YTMACEMusicOLEDKey) && !YTMACEMusicLightThemeOn();
 }
 
+// The tab bar's pivot color lives on UIColor's ytm_ category.
+static void YTMACEHookPivotColor(NSString *name) {
+    IMP *original = (IMP *)calloc(1, sizeof(IMP));
+    SEL selector = NSSelectorFromString(name);
+    IMP imp = imp_implementationWithBlock(^id(id self) {
+        if (YTMACEMusicOLED()) return UIColor.blackColor;
+        return *original != NULL ? ((id (*)(id, SEL))*original)(self, selector) : nil;
+    });
+    YTMACEInstallClassHook(@"UIColor", name, imp, original);
+}
+
 // Music's near-black shades (black0 is the #030303 page background).
 static void YTMACEHookBlackShade(NSString *name) {
     IMP *original = (IMP *)calloc(1, sizeof(IMP));
@@ -650,6 +661,8 @@ void YTMACEInstallMusicExtrasHooks(void) {
                               (IMP)YTMACENoVideoQueue, &OriginalNoVideoQueue);
 
     for (NSString *name in @[@"black0", @"black1", @"black2", @"black3", @"black4"]) YTMACEHookBlackShade(name);
+    YTMACEHookPivotColor(@"ytm_pivotBarBackgroundColor");
+    YTMACEHookPivotColor(@"ytm_pivotBarSeparatorColor");
     for (NSString *name in @[@"backgroundColor", @"expandedTabsBackgroundColor", @"halfExpandedTabsBackgroundColor",
                              @"miniPlayerColor", @"tabViewColor", @"expandedTabViewColor",
                              @"queueBackgroundColor", @"halfExpandedQueueBackgroundColor"]) {

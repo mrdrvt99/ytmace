@@ -3,6 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^YTMACEDownloadCancelHandler)(NSString *identifier);
+// Pauses (paused YES) or resumes a job; NO if it can't right now.
+typedef BOOL (^YTMACEDownloadPauseHandler)(NSString *identifier, BOOL paused);
 
 FOUNDATION_EXPORT NSNotificationName const YTMACEDownloadJobsDidChangeNotification;
 
@@ -10,10 +12,12 @@ FOUNDATION_EXPORT NSNotificationName const YTMACEDownloadJobsDidChangeNotificati
 + (instancetype)sharedView;
 @property(nonatomic, copy, nullable) YTMACEDownloadCancelHandler cancelHandler;
 @property(nonatomic, copy, nullable) YTMACEDownloadCancelHandler retryHandler;
+@property(nonatomic, copy, nullable) YTMACEDownloadPauseHandler pauseHandler;
 @property(nonatomic, assign) BOOL suppressed;
 - (NSArray<NSDictionary *> *)jobSnapshot;
 - (void)cancelOrDismissJob:(NSString *)identifier;
 - (void)retryJob:(NSString *)identifier;
+- (void)togglePauseJob:(NSString *)identifier;
 - (void)beginJob:(NSString *)identifier
            title:(NSString *)title
     thumbnailURL:(nullable NSURL *)thumbnailURL;

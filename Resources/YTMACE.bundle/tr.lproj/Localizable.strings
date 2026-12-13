@@ -1403,3 +1403,7 @@ Geçerli olması için YouTube'un yeniden başlatılması gerekir.";
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "Ses çubuğu %100'ü geçebilir. Ses Yükseltme kaydırması bu olmadan da çalışır.";
 "Background play, no ads, PiP, speed and sleep timer." = "Arka planda oynatma, reklamsız, PiP, hız ve uyku zamanlayıcısı.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Açık tema, OLED, sekmeler, menüler ve Liquid Glass.";
+"Paused" = "Duraklatıldı";
+"Start From Beginning" = "Baştan Başlat";
+"Play downloads from the start instead of where you left off." = "İndirilenleri kaldığın yerden değil, baştan oynat.";
+"YTMACE Compact" = "YTMACE Kompakt";

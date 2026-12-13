@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: YouTube Music IPA URL
+        description: YouTube Music IPA URL (decrypted, 9.50)
         required: true
         type: string
 

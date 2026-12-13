@@ -1403,3 +1403,7 @@ This requires a YouTube restart to take effect." = "✅ 播放恢复钩子将在
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "音量条可以超过 100%。音量增强滑动不需要开启此项。";
 "Background play, no ads, PiP, speed and sleep timer." = "后台播放、无广告、画中画、速度和睡眠定时。";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "浅色主题、OLED、标签页、菜单和 Liquid Glass。";
+"Paused" = "已暂停";
+"Start From Beginning" = "从头播放";
+"Play downloads from the start instead of where you left off." = "从头播放下载内容，而不是从上次停下的位置。";
+"YTMACE Compact" = "YTMACE 紧凑";

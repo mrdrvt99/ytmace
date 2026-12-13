@@ -46,6 +46,7 @@ YTMACE_FILES = \
 	Tweak/Features/Streaming/TVClient.mm \
 	Tweak/Features/Streaming/HLSPlayback.mm \
 	Tweak/Features/Streaming/TVPlayback.mm \
+	Tweak/Features/Streaming/CastDiscovery.mm \
 	Tweak/Features/Playback/RemoteSkip.mm \
 	Tweak/Runtime/Availability.mm \
 	Tweak/Features/Playback/SpeedControls.mm \

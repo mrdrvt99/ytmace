@@ -1403,3 +1403,7 @@ Richiede il riavvio di YouTube.";
 "Lets the volume bar go past 100%. A Volume Boost swipe works without this." = "La barra del volume può superare il 100%. Lo scorrimento Amplificazione volume funziona anche senza.";
 "Background play, no ads, PiP, speed and sleep timer." = "Riproduzione in background, niente pubblicità, PiP, velocità e timer.";
 "Light theme, OLED, tabs, menus and Liquid Glass." = "Tema chiaro, OLED, schede, menu e Liquid Glass.";
+"Paused" = "In pausa";
+"Start From Beginning" = "Riproduci dall'inizio";
+"Play downloads from the start instead of where you left off." = "Riproduci i download dall'inizio invece che da dove eri rimasto.";
+"YTMACE Compact" = "YTMACE compatta";

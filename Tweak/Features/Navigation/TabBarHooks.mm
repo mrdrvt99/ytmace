@@ -1654,11 +1654,23 @@ static void YTMACEHideCreateViews(UIView *view) {
 
 static NSString * const YTMACETabBarGlassModeKey = @"YTMACE.Preference.Tabs.GlassMode";
 
+// 0 Default, 1 YTMACE, 3 Off, 4 YTMACE Compact (reported as 1).
 NSInteger YTMACETabBarGlassMode(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     id value = [defaults objectForKey:YTMACETabBarGlassModeKey];
-    if ([value respondsToSelector:@selector(integerValue)]) return [value integerValue];
+    if ([value respondsToSelector:@selector(integerValue)]) {
+        NSInteger mode = [value integerValue];
+        // 2 was Music's own glass bar, which is broken; it's no longer offered.
+        if (mode == 2) return 0;
+        return mode == 4 ? 1 : mode;
+    }
     return [defaults boolForKey:@"YTMACE.Preference.Tabs.Glass"] ? 1 : 0;
+}
+
+// The YTMACE bar at about the height of YouTube's own glass bar.
+static BOOL YTMACETabBarCompact(void) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:YTMACETabBarGlassModeKey];
+    return [value respondsToSelector:@selector(integerValue)] && [value integerValue] == 4;
 }
 
 BOOL YTMACETabBarOwnGlass(void) {
@@ -2594,6 +2606,44 @@ static void YTMACESetSystemLensLifted(UIView *lens, BOOL lifted, BOOL animated,
         animations, completion);
 }
 
+static NSArray<UIView *> *YTMACESortedPivotItems(UIView *bar);
+
+// The tab under a lens frame given in the lens's superview (the one it's leaving on a switch).
+static UIView *YTMACEPivotItemNearPillFrame(UIView *bar, UIView *pill, CGRect frame) {
+    UIView *host = pill.superview ?: bar;
+    CGFloat x = CGRectGetMidX([host convertRect:frame toView:bar]);
+    UIView *best = nil;
+    CGFloat bestDistance = CGFLOAT_MAX;
+    for (UIView *item in YTMACESortedPivotItems(bar)) {
+        CGFloat distance = fabs(CGRectGetMidX([item.superview convertRect:item.frame toView:bar]) - x);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = item;
+        }
+    }
+    return best;
+}
+
+// Lowers the lens to size and center, then runs done. animated: UIKit's own lowering (the lens
+// melting back into the resting pill). Otherwise a quick shrink, then lowered without animation.
+static void YTMACELowerLens(UIView *lens, CGSize size, CGPoint center, id token, BOOL animated,
+                            dispatch_block_t extra, dispatch_block_t done) {
+    dispatch_block_t place = ^{
+        lens.bounds = CGRectMake(0, 0, size.width, size.height);
+        lens.center = center;
+        if (extra != nil) extra();
+    };
+    if (animated) {
+        YTMACESetSystemLensLifted(lens, NO, YES, place, done);
+        return;
+    }
+    YTMACELensSpring(0.25, 0.0, 0.0, place);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (objc_getAssociatedObject(lens, YTMACEPivotBarFadedAssociation) != token) return;
+        YTMACESetSystemLensLifted(lens, NO, NO, place, done);
+    });
+}
+
 static void YTMACEUpdateGlassPill(UIView *bar, UIVisualEffectView *glass) {
     UIView *pill = objc_getAssociatedObject(bar, YTMACEPivotBarPillAssociation);
     if (pill == nil) {
@@ -2673,6 +2723,9 @@ static void YTMACEUpdateGlassPill(UIView *bar, UIVisualEffectView *glass) {
             }
         });
         CGPoint start = pill.center;
+        UIView *previousItem = YTMACEPivotItemNearPillFrame(bar, pill, current);
+        BOOL shortsSwitch = [YTMACEPivotItemIdentifier(selected) isEqualToString:@"FEshorts"] ||
+            [YTMACEPivotItemIdentifier(previousItem) isEqualToString:@"FEshorts"];
         YTMACESetSystemLensLifted(pill, YES, YES, ^{
             pill.bounds = lifted;
             pill.center = start;
@@ -2682,30 +2735,19 @@ static void YTMACEUpdateGlassPill(UIView *bar, UIVisualEffectView *glass) {
             UIView *strongPill = weakPill;
             if (strongPill == nil ||
                 objc_getAssociatedObject(strongPill, YTMACEPivotBarFadedAssociation) != token) return;
-            // Shrink to the resting size first with no overshoot, then lower: shrinking inside
-            // UIKit's bouncier lowering made the dark pill swell past its slot and squish back.
-            YTMACELensSpring(0.25, 0.0, 0.0, ^{
-                strongPill.bounds = CGRectMake(0, 0, CGRectGetWidth(target), CGRectGetHeight(target));
-                strongPill.center = center;
-            });
-            // Then lower without UIKit's animation. Animated, UIKit only drops its lifted layers
-            // once its springs settle (~1.3s), after the lens has landed, and the dark pill
-            // visibly squishes when it does.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if (objc_getAssociatedObject(strongPill, YTMACEPivotBarFadedAssociation) != token) return;
-                YTMACESetSystemLensLifted(strongPill, NO, NO, ^{
-                    strongPill.bounds = CGRectMake(0, 0, CGRectGetWidth(target), CGRectGetHeight(target));
-                    strongPill.center = center;
-                }, ^{
-                    UIView *lens = weakPill;
-                    if (lens != nil && objc_getAssociatedObject(lens, YTMACEPivotBarFadedAssociation) == token) {
-                        objc_setAssociatedObject(lens, YTMACEPivotBarFadedAssociation, nil,
-                                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                        UIView *strongBar = weakBar;
-                        UIVisualEffectView *strongGlass = weakGlass;
-                        if (strongBar != nil && strongGlass != nil) YTMACEUpdateGlassPill(strongBar, strongGlass);
-                    }
-                });
+            // Switching into or out of Shorts turns the bar dark or light and recolors the tabs;
+            // the raised lens shows its own image of them until it lowers, so lower quickly there.
+            UIView *strongBar0 = weakBar;
+            BOOL themeFlip = shortsSwitch || (strongBar0 != nil && YTMACEShortsOnScreen(strongBar0));
+            YTMACELowerLens(strongPill, target.size, center, token, !themeFlip, nil, ^{
+                UIView *lens = weakPill;
+                if (lens != nil && objc_getAssociatedObject(lens, YTMACEPivotBarFadedAssociation) == token) {
+                    objc_setAssociatedObject(lens, YTMACEPivotBarFadedAssociation, nil,
+                                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    UIView *strongBar = weakBar;
+                    UIVisualEffectView *strongGlass = weakGlass;
+                    if (strongBar != nil && strongGlass != nil) YTMACEUpdateGlassPill(strongBar, strongGlass);
+                }
             });
         });
     } else if (animate) {
@@ -3355,19 +3397,10 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
                                          OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
         });
-        YTMACELensSpring(0.25, 0.0, 0.0, ^{
-            lowering.bounds = CGRectMake(0, 0, target.size.width, target.size.height);
-            lowering.center = slide;
-            YTMACESyncLensMask(lowering);
-        });
-        // Lower without UIKit's animation once the shrink is done (see the tap path).
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (objc_getAssociatedObject(lowering, YTMACEPivotBarFadedAssociation) != token) return;
-            YTMACESetSystemLensLifted(lowering, NO, NO, ^{
-                lowering.bounds = CGRectMake(0, 0, target.size.width, target.size.height);
-                lowering.center = slide;
-                YTMACESyncLensMask(lowering);
-            }, ^{
+        // Ending on or leaving Shorts flips the bar's colors (see the tap path): lower quickly.
+        BOOL themeFlip = [YTMACEPivotItemIdentifier(nearest) isEqualToString:@"FEshorts"] ||
+            [YTMACEPivotItemIdentifier(homeItem) isEqualToString:@"FEshorts"];
+        YTMACELowerLens(lowering, target.size, slide, token, !themeFlip, ^{ YTMACESyncLensMask(lowering); }, ^{
                 UIView *strongLens = weakLens;
                 UIView *copy = objc_getAssociatedObject(strongLens, YTMACEPivotBarMagnifyAssociation);
                 copy.hidden = YES;
@@ -3377,7 +3410,6 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
                                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 }
             });
-        });
     });
     if (gesture.state == UIGestureRecognizerStateEnded && nearest != nil &&
         nearest != YTMACECurrentPivotItem(bar)) {
@@ -3969,6 +4001,11 @@ static BOOL YTMACEApplyPivotBarGlass(UIView *receiver, UIView *blur) {
     CGFloat glassTop = covered > 0.0
         ? CGRectGetHeight(receiver.bounds) - covered - glassHeight - 4.0
         : MIN(0.0, CGRectGetHeight(receiver.bounds) - glassHeight - 4.0);
+    if (YTMACETabBarCompact()) {
+        // Same bottom edge, about as tall as YouTube's own glass bar.
+        glassTop += 10.0;
+        glassHeight -= 10.0;
+    }
     BOOL expanded = [objc_getAssociatedObject(receiver, YTMACEPivotBarExpandedAssociation) boolValue];
     NSUInteger tabs = 0;
     for (UIView *item in YTMACESortedPivotItems(receiver)) {

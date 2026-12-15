@@ -212,8 +212,11 @@ static void YTMACEPromoLoad(UIView *self, SEL _cmd, id model) {
 // With the glass tab bar, Music's gray content background shows as a band
 // behind the floating bar; match the page black and drop the separator line.
 static IMP OriginalContentLayout;
+extern "C" void YTMACEDuoContentLayout(UIView *content);
+
 static void YTMACEContentLayout(UIView *self, SEL _cmd) {
     if (OriginalContentLayout != NULL) ((void (*)(id, SEL))OriginalContentLayout)(self, _cmd);
+    YTMACEDuoContentLayout(self);
     if (!YTMACETabBarOwnGlass()) return;
     if (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) self.backgroundColor = UIColor.blackColor;
     // Let pages run under the floating glass bar instead of stopping above it.

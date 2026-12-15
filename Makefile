@@ -15,6 +15,8 @@ YTMACE_FILES = \
 	Tweak/UI/Notice.mm \
 	Tweak/UI/OverlayButtonHost.mm \
 	Tweak/UI/OverlayButtonLayout.mm \
+	Tweak/Features/Experiments/ExperimentFlags.mm \
+	Tweak/Settings/YTMACEExperimentsController.mm \
 	Tweak/Features/Ads/AdsHooks.mm \
 	Tweak/Features/Ads/PromoHooks.mm \
 	Tweak/Features/SponsorBlock/SponsorClient.mm \
@@ -60,7 +62,9 @@ YTMACE_FILES = \
 	Tweak/Features/Onboarding/FirstLaunch.mm \
 	Tweak/Features/Onboarding/UpdateCheck.mm \
 	Tweak/Features/Navigation/TabBarHooks.mm \
+	Tweak/Features/Navigation/DuoTabBar.mm \
 	Vendor/DuoKit/DuoKit.m \
+	Vendor/DuoKit/DuoMirroredTabBar.m \
 	Vendor/DuoKit/DuoDeskPosture.m \
 	Tweak/Features/Navigation/GlassChrome.mm \
 	Tweak/Features/Navigation/GlassSheets.mm \

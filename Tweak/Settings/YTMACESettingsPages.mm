@@ -5,6 +5,7 @@
 #import "../Features/Downloads/SABRDownloader.h"
 #import "YTMACERootOptionsController.h"
 #import "YTMACETabEditorController.h"
+#import "YTMACEExperimentsController.h"
 #import "YTMACEAppIconController.h"
 #import "YTMACEActionBarLayoutView.h"
 #import "YTMACEButtonLayoutView.h"
@@ -1586,6 +1587,7 @@ static NSArray *YTMACEFilterDeviceRows(NSArray *sections) {
     if (!DUOIsDuo()) {
         [hiddenKeys addObjectsFromArray:@[
             @"YTMACE.Preference.Tabs.DuoNativeBar",
+            @"YTMACE.Preference.Music.DuoLayout",
             @"YTMACE.Preference.Player.DuoDeskSplit",
             @"YTMACE.Preference.Player.DuoStatusBarHidden",
             @"YTMACE.Preference.Player.AutoFullscreenDuoOpenOnly",
@@ -2748,6 +2750,10 @@ static NSDictionary *YTMACEMusicAppearanceDefinition(void) {
                                @"YTMACE.Preference.Music.OLED")
         ],
         @[
+            YTMACEToggleDetail(@"iPhone Duo Layout", @"Fix the layout on iPhone Duo.",
+                               @"YTMACE.Preference.Music.DuoLayout"),
+            YTMACEToggleDetail(@"iPhone Duo System Tab Bar", @"Show the tabs in the side bar next to the clock.",
+                               @"YTMACE.Preference.Tabs.DuoNativeBar"),
             YTMACEToggleDetail(@"Unpin Section Headers", @"Headers scroll away instead of sticking to the top.",
                                @"YTMACE.Preference.Music.NoStickyHeaders"),
             YTMACEToggle(@"Hide Cast Button", @"YTMACE.Preference.Music.CastButtonHidden", @"", @""),
@@ -2933,7 +2939,8 @@ NSArray<NSDictionary *> *YTMACESettingsMenu(void) {
         @{@"header": @"LOOK & LAYOUT", @"rows": look},
         @{@"header": @"APP", @"rows": @[
             @{@"id": @"general", @"title": @"General", @"detail": @"Language, links, and cache", @"symbol": @"gearshape"},
-            @{@"id": @"backup", @"title": @"Backup", @"detail": @"Save or restore settings and downloads", @"symbol": @"externaldrive"}
+            @{@"id": @"backup", @"title": @"Backup", @"detail": @"Save or restore settings and downloads", @"symbol": @"externaldrive"},
+            @{@"id": @"experiments", @"title": @"Experiments", @"detail": @"Turn YouTube Music's test features on or off", @"symbol": @"flask"}
         ]}
     ];
 }
@@ -2962,6 +2969,7 @@ static NSDictionary *YTMACEDefinitionForPage(NSString *pageID) {
 
 UIViewController *YTMACEMakeSettingsPage(NSString *pageID) {
     if ([pageID isEqualToString:@"tabs"]) return YTMACEMakeTabBarOptionsController();
+    if ([pageID isEqualToString:@"experiments"]) return [YTMACEExperimentsController new];
     // Only shown on first launch (not listed in settings or search).
     if ([pageID isEqualToString:@"setup"]) {
         YTMACEOptionsController *setup = YTMACEPageFromDefinition(YTMACEMusicSetupDefinition());

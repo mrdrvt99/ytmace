@@ -625,10 +625,15 @@ static void YTMACEApplyTabName(id item, NSString *token) {
     if (![replacement isKindOfClass:NSString.class] || replacement.length == 0) {
         return;
     }
-    id target = YTMACETabValue(item, @[
-        @"pivotBarItemRenderer",
-        @"pivotBarIconOnlyItemRenderer"
-    ]) ?: item;
+    // Only touch the renderer that's set. Reading an unset one makes an empty
+    // renderer, and setting its title replaces the real tab with a blank one.
+    id target = item;
+    if (YTMACEInteger(item, @"hasPivotBarItemRenderer") != 0) {
+        target = YTMACETabValue(item, @[@"pivotBarItemRenderer"]);
+    } else if (YTMACEInteger(item, @"hasPivotBarIconOnlyItemRenderer") != 0) {
+        return; // icon-only tabs have no title
+    }
+    if (target == nil) return;
     YTMACESetTabTitle(target, replacement);
 }
 
@@ -3058,7 +3063,18 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
             [draggedOut addObject:item];
         }
     }
+    // Tabs a drag drew unselected are still selected underneath: fill them through YouTube's own
+    // setter, which leaves our record of the real selection alone.
+    NSMutableArray<UIView *> *redrawn = [NSMutableArray array];
+    for (UIView *item in draggedOut) {
+        if (OriginalPivotItemSetSelected == NULL || ![item respondsToSelector:setSelected]) continue;
+        ((void (*)(id, SEL, BOOL))OriginalPivotItemSetSelected)(item, setSelected, YES);
+        YTMACEApplyPivotItemPresentation(item);
+        [item layoutIfNeeded];
+        [redrawn addObject:item];
+    }
     for (UIView *item in YTMACESortedPivotItems(bar)) {
+        if ([redrawn containsObject:item]) continue;
         if (YTMACEPivotItemSelected(item) || ![item respondsToSelector:setSelected]) continue;
         ((void (*)(id, SEL, BOOL))objc_msgSend)(item, setSelected, YES);
         [item layoutIfNeeded];
@@ -3074,6 +3090,11 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
     }
     for (UIView *item in draggedOut) {
         objc_setAssociatedObject(item, YTMACETabDragOutAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *item in redrawn) {
+        ((void (*)(id, SEL, BOOL))OriginalPivotItemSetSelected)(item, setSelected, NO);
+        YTMACEApplyPivotItemPresentation(item);
+        [item layoutIfNeeded];
     }
     avatar.hidden = avatarHidden;
     YTMACEStencilRendering = NO;
@@ -3321,8 +3342,25 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
     }
     self.dragShownItem = homeItem;
     UIView *draggedFrom = self.touchedItem;
+    // Every tab the lens passed was drawn unselected; draw them as they really are again, the
+    // one held mid-drag (YouTube selected it meanwhile) included. The tab the drag began on
+    // waits a moment so it doesn't flash back before the lens lowers.
+    for (UIView *item in YTMACESortedPivotItems(bar)) {
+        if (item == draggedFrom) continue;
+        if (![objc_getAssociatedObject(item, YTMACETabDragOutAssociation) boolValue]) continue;
+        BOOL real = [objc_getAssociatedObject(item, YTMACETabSelectedAssociation) boolValue];
+        YTMACEShowPivotItemSelected(item, real);
+        objc_setAssociatedObject(item, YTMACETabDragOutAssociation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        YTMACEApplyPivotItemPresentation(item);
+    }
     if ([objc_getAssociatedObject(draggedFrom, YTMACETabDragOutAssociation) boolValue]) {
+        // A drag begun before this runs takes over; its own end puts this tab right.
+        NSUInteger endedPress = self.pressID;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.pressID != endedPress) return;
+            if (![objc_getAssociatedObject(draggedFrom, YTMACETabDragOutAssociation) boolValue]) return;
+            BOOL real = [objc_getAssociatedObject(draggedFrom, YTMACETabSelectedAssociation) boolValue];
+            YTMACEShowPivotItemSelected(draggedFrom, real);
             objc_setAssociatedObject(draggedFrom, YTMACETabDragOutAssociation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             YTMACEApplyPivotItemPresentation(draggedFrom);
         });
@@ -3385,6 +3423,8 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
         lens.center = slide;
         YTMACESyncLensMask(lens);
     });
+    // The copy this drag drew; a drag begun before this lens lowers draws its own.
+    __weak UIView *endedCopy = objc_getAssociatedObject(lens, YTMACEPivotBarMagnifyAssociation);
     YTMACELowerWhenArrived(lens, slide, token, ^{
         UIView *lowering = weakLens;
         if (lowering == nil || objc_getAssociatedObject(lowering, YTMACEPivotBarFadedAssociation) != token) return;
@@ -3402,10 +3442,19 @@ static void YTMACEShowPivotItemSelected(UIView *item, BOOL selected) {
             [YTMACEPivotItemIdentifier(homeItem) isEqualToString:@"FEshorts"];
         YTMACELowerLens(lowering, target.size, slide, token, !themeFlip, ^{ YTMACESyncLensMask(lowering); }, ^{
                 UIView *strongLens = weakLens;
+                if (strongLens == nil) return;
+                // A new drag that began while this lens lowered owns the copy and hole now:
+                // hiding them here would leave that drag with whole tabs snapping selected.
+                // A tap draws no copy, so this one still comes down then.
+                id current = objc_getAssociatedObject(strongLens, YTMACEPivotBarFadedAssociation);
                 UIView *copy = objc_getAssociatedObject(strongLens, YTMACEPivotBarMagnifyAssociation);
+                if (copy != nil && copy != endedCopy) {
+                    YTMACEDebugLog(@"tabbar", @"lens lowered after a new drag began, kept its copy");
+                    return;
+                }
                 copy.hidden = YES;
-                if (strongLens != nil) YTMACEClearLensHole(strongLens);
-                if (strongLens != nil && objc_getAssociatedObject(strongLens, YTMACEPivotBarFadedAssociation) == token) {
+                YTMACEClearLensHole(strongLens);
+                if (current == token) {
                     objc_setAssociatedObject(strongLens, YTMACEPivotBarFadedAssociation, nil,
                                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 }
@@ -4414,13 +4463,20 @@ static void YTMACEPivotItemLayout(UIView *receiver, SEL selector) {
 }
 
 
+void YTMACEDuoTabsSelectionChanged(UIView *item);
+
 static void YTMACEPivotItemSetSelected(UIView *receiver,
                                        SEL selector,
                                        BOOL selected) {
     BOOL wasSelected = [objc_getAssociatedObject(receiver, YTMACETabSelectedAssociation) boolValue];
+    // Mid-drag the lens draws every tab but the one under it unselected. YouTube re-selecting a
+    // tab then (a page it switched to finishing its load) is noted but drawn once the drag ends.
+    BOOL draggedOut = [objc_getAssociatedObject(receiver, YTMACETabDragOutAssociation) boolValue];
+    BOOL drawn = selected && !(draggedOut && !YTMACEStencilRendering);
+    if (selected && !drawn) YTMACEDebugLog(@"tabbar", @"held selection mid-drag");
     if (OriginalPivotItemSetSelected != NULL) {
         ((void (*)(id, SEL, BOOL))OriginalPivotItemSetSelected)(
-            receiver, selector, selected
+            receiver, selector, drawn
         );
     }
     objc_setAssociatedObject(receiver,
@@ -4428,6 +4484,7 @@ static void YTMACEPivotItemSetSelected(UIView *receiver,
                              @(selected),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     YTMACEApplyPivotItemPresentation(receiver);
+    YTMACEDuoTabsSelectionChanged(receiver);
     if (YTMACEStencilRendering) return;
     if (selected) {
         UIView *bar = receiver.superview;

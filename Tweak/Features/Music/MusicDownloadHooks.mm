@@ -226,12 +226,49 @@ static NSString *YTMACECommandField(NSString *text, NSString *field) {
     return match ? [text substringWithRange:[match rangeAtIndex:1]] : nil;
 }
 
+// Some accounts get a ypcGetOfflineUpsellEndpoint instead, with the song or
+// playlist ID only inside its base64 protobuf params.
+static void YTMACEUpsellParamsTarget(NSString *text, NSString **videoID, NSString **playlistID) {
+    // Match the endpoint's own params, not click_tracking_params before it.
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:
+        @"ypcGetOfflineUpsellEndpoint[^\"]*?params: \"([^\"]+)\"" options:0 error:nil];
+    NSTextCheckingResult *match = [regex firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+    NSString *params = match ? [text substringWithRange:[match rangeAtIndex:1]] : nil;
+    if (params.length == 0) return;
+    params = [params stringByRemovingPercentEncoding] ?: params;
+    params = [[params stringByReplacingOccurrencesOfString:@"-" withString:@"+"] stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+    while (params.length % 4) params = [params stringByAppendingString:@"="];
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:params options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    const uint8_t *b = (const uint8_t *)data.bytes; NSUInteger n = data.length, i = 0;
+    NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
+        @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"] invertedSet];
+    while (i < n) {
+        uint64_t key = 0; int shift = 0;
+        while (i < n && shift < 64) { key |= (uint64_t)(b[i] & 0x7f) << shift; shift += 7; if (!(b[i++] & 0x80)) break; }
+        uint32_t type = key & 7;
+        if (type == 0) { while (i < n && (b[i++] & 0x80)) {} continue; }
+        if (type == 1) { i += 8; continue; }
+        if (type == 5) { i += 4; continue; }
+        if (type != 2) return;
+        uint64_t len = 0; shift = 0;
+        while (i < n && shift < 64) { len |= (uint64_t)(b[i] & 0x7f) << shift; shift += 7; if (!(b[i++] & 0x80)) break; }
+        if (len > n - i) return;
+        NSString *value = [[NSString alloc] initWithBytes:b + i length:(NSUInteger)len encoding:NSUTF8StringEncoding];
+        i += len;
+        if (value.length < 11 || [value rangeOfCharacterFromSet:bad].location != NSNotFound) continue;
+        if (value.length == 11) { if (*videoID == nil) *videoID = value; }
+        else if (*playlistID == nil) *playlistID = [value hasPrefix:@"VL"] ? [value substringFromIndex:2] : value;
+    }
+}
+
 static IMP OriginalOfflineUpsellExecute;
 static void YTMACEOfflineUpsellExecute(id self, SEL _cmd, id command, id entry, UIView *view, id sender) {
     if (YTMACEDownloadsEnabled()) {
         NSString *text = [command description] ?: @"";
         NSString *videoID = YTMACECommandField(text, @"video_id") ?: YTMACECommandField(text, @"videoId");
         NSString *playlistID = YTMACECommandField(text, @"playlist_id") ?: YTMACECommandField(text, @"playlistId");
+        if (videoID.length == 0 && playlistID.length == 0) YTMACEUpsellParamsTarget(text, &videoID, &playlistID);
+        YTMACEDownloadLog(@"musicdl", @"upsell handler video=%@ playlist=%@", videoID ?: @"-", playlistID ?: @"-");
         UIView *anchor = YTMACEDownloadAnchor([view isKindOfClass:UIView.class] ? view : sender);
         if (videoID.length) {
             YTMACEMusicDownloadSong(videoID, anchor);
@@ -425,6 +462,28 @@ static BOOL YTMACERouteCommand(id self, SEL _cmd, id command, id entry, id view,
                     ([topName containsString:@"Menu"] || [topName containsString:@"Sheet"] || [topName containsString:@"Popover"]);
                 void (^start)(void) = ^{
                     YTMACEMusicDownloadPlaylist(offlineID, nil, YTMACEDownloadAnchor(closeMenu ? nil : source));
+                };
+                if (closeMenu) [top dismissViewControllerAnimated:YES completion:start];
+                else start();
+                return YES;
+            }
+        }
+        if (!isMenu && [text containsString:@"ypcGetOfflineUpsellEndpoint"]) {
+            NSString *upsellVideo = nil, *upsellPlaylist = nil;
+            YTMACEUpsellParamsTarget(text, &upsellVideo, &upsellPlaylist);
+            YTMACEDownloadLog(@"musicdl", @"offline upsell command video=%@ playlist=%@", upsellVideo ?: @"-", upsellPlaylist ?: @"-");
+            if (upsellVideo.length || upsellPlaylist.length) {
+                UIView *source = [view isKindOfClass:UIView.class] ? view : ([sender isKindOfClass:UIView.class] ? sender : nil);
+                UIViewController *top = nil;
+                for (UIWindow *window in UIApplication.sharedApplication.windows) if (window.isKeyWindow) top = window.rootViewController;
+                while (top.presentedViewController != nil) top = top.presentedViewController;
+                NSString *topName = NSStringFromClass(top.class);
+                BOOL closeMenu = top.presentingViewController != nil &&
+                    ([topName containsString:@"Menu"] || [topName containsString:@"Sheet"] || [topName containsString:@"Popover"]);
+                void (^start)(void) = ^{
+                    UIView *anchor = YTMACEDownloadAnchor(closeMenu ? nil : source);
+                    if (upsellVideo.length) YTMACEMusicDownloadSong(upsellVideo, anchor);
+                    else YTMACEMusicDownloadPlaylist(upsellPlaylist, nil, anchor);
                 };
                 if (closeMenu) [top dismissViewControllerAnimated:YES completion:start];
                 else start();

@@ -64,6 +64,7 @@ void YTMACEInstallSideloadCompatibilityHooks(void);
 void YTMACEInstallCastCompatibilityHooks(void);
 void YTMACEStartCastDiscovery(void);
 void YTMACEInstallTabBarHooks(void);
+void YTMACEInstallDuoTabBarHooks(void);
 // The laptop panel below the crease (CGRectNull for the crease hides it).
 // Crops the laptop layout's picture to fill the half above the crease.
 extern NSString * const YTMACEDuoDeskFillKey;

@@ -50,6 +50,7 @@ static void YTMACEInstallModules(void) {
     YTMACE_MODULE(YTMACEInstallYouTubeVolumeHooks);
     YTMACE_MODULE(YTMACEInstallMusicGestureHooks);
     YTMACE_MODULE(YTMACEInstallMusicLightThemeHooks);
+    YTMACE_MODULE(YTMACEInstallLowContrastHooks);
     // Last, so it can tell which flags YTMACE already hooks.
     YTMACE_MODULE(YTMACEInstallExperimentHooks);
 }

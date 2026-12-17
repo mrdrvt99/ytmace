@@ -59,6 +59,7 @@ void YTMACERegisterDefaults(void) {
         YTMACENoAdsKey: @YES,
         @"YTMACE.Preference.Tabs.DuoNativeBar": @NO,
         @"YTMACE.Preference.Music.DuoLayout": @YES,
+        @"YTMACE.Preference.Music.SaveCover": @YES,
         // Music's Upgrade tab only sells Premium; hidden unless turned back on.
         @"YTMACE.Preference.Tabs.Hidden.Upgrade": @YES,
         @"YTMACE.Preference.Player.DuoDeskSplit": @NO,

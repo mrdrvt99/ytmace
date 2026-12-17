@@ -1,6 +1,7 @@
 #import "../../YTMACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
+#import "../../Runtime/Localization.h"
 #import "../Downloads/DownloadLog.h"
 #import "../Playback/YouTubeVolume.h"
 
@@ -44,9 +45,12 @@ static UIView *YTMACEGestureFindView(UIView *root, NSString *name) {
     return nil;
 }
 
+void YTMACEMusicSaveCover(void);
+
 @interface YTMACEMusicGestures : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIView *watchView;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
+@property (nonatomic, strong) UILongPressGestureRecognizer *press;
 @property (nonatomic, strong) MPVolumeView *volumeView;
 @property (nonatomic, strong) UIVisualEffectView *indicator;
 @property (nonatomic, strong) UIImageView *icon;
@@ -66,6 +70,11 @@ static UIView *YTMACEGestureFindView(UIView *root, NSString *name) {
         _pan.delegate = self;
         _pan.maximumNumberOfTouches = 1;
         [watchView addGestureRecognizer:_pan];
+        // Hold the artwork to save the cover.
+        _press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+        _press.delegate = self;
+        _press.minimumPressDuration = 0.5;
+        [watchView addGestureRecognizer:_press];
         // Sets the phone's volume; kept out of sight.
         _volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 10, 10)];
         _volumeView.alpha = 0.01;
@@ -105,6 +114,10 @@ static UIView *YTMACEGestureFindView(UIView *root, NSString *name) {
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+    if (recognizer == self.press) {
+        if (![self expanded] || !YTMACEFeatureEnabled(@"YTMACE.Preference.Music.SaveCover")) return NO;
+        return CGRectContainsPoint([self gestureArea], [self.press locationInView:self.watchView]);
+    }
     if (recognizer != self.pan || ![self expanded]) return NO;
     CGPoint velocity = [self.pan velocityInView:self.watchView];
     if (fabs(velocity.y) < fabs(velocity.x) * 1.2) return NO;
@@ -123,6 +136,25 @@ static UIView *YTMACEGestureFindView(UIView *root, NSString *name) {
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer
     shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
     return recognizer == self.pan && [other isKindOfClass:UIPanGestureRecognizer.class];
+}
+
+- (void)held:(UILongPressGestureRecognizer *)press {
+    if (press.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *host = nil;
+    for (UIResponder *r = self.watchView; r != nil; r = r.nextResponder) {
+        if ([r isKindOfClass:UIViewController.class]) { host = (UIViewController *)r; break; }
+    }
+    while (host.presentedViewController != nil) host = host.presentedViewController;
+    if (host == nil) return;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:YTMACELocalized(@"Save Cover") style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *action) { YTMACEMusicSaveCover(); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:YTMACELocalized(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    CGPoint point = [press locationInView:self.watchView];
+    sheet.popoverPresentationController.sourceView = self.watchView;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(point.x, point.y, 1, 1);
+    [host presentViewController:sheet animated:YES completion:nil];
 }
 
 - (UISlider *)systemSlider {

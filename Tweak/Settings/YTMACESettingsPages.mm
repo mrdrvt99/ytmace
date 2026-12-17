@@ -2728,7 +2728,9 @@ static NSDictionary *YTMACEMusicPlayerDefinition(void) {
             YTMACEToggleDetail(@"Skip Content Warnings", @"Plays songs marked explicit or sensitive without asking.",
                                @"YTMACE.Preference.Music.SkipContentWarning"),
             YTMACEToggleDetail(@"Selectable Lyrics", @"Select and copy lines in the Lyrics tab.",
-                               @"YTMACE.Preference.Music.SelectableLyrics")
+                               @"YTMACE.Preference.Music.SelectableLyrics"),
+            YTMACEToggleDetail(@"Save Cover", @"Hold the artwork to save it to Photos.",
+                               @"YTMACE.Preference.Music.SaveCover")
         ],
         @[
             @{@"type": @"actionlayout", @"title": YTMACELocalized(@"Action Bar"), @"en": @"Action Bar", @"subtitle": @""},
@@ -2747,7 +2749,16 @@ static NSDictionary *YTMACEMusicAppearanceDefinition(void) {
             YTMACEPickerDetail(@"Theme", @"Follow System matches your iPhone when Music opens.",
                                @"YTMACE.Preference.Music.Theme", @[@"Dark", @"Light", @"Follow System"], @[@0, @1, @2], 0),
             YTMACEToggleDetail(@"OLED Black", @"Pure black backgrounds, including the player.",
-                               @"YTMACE.Preference.Music.OLED")
+                               @"YTMACE.Preference.Music.OLED"),
+            YTMACEPickerDetail(@"Low Contrast", @"Softer text and icons in dark mode.",
+                               @"YTMACE.Preference.Appearance.LowContrastMode",
+                               @[@"Off", @"Gray", @"Custom Color"], @[@0, @1, @2], 0),
+            YTMACEPickerDetail(@"Low Contrast Intensity", @"Used only with Gray.",
+                               @"YTMACE.Preference.Appearance.LowContrastLevel",
+                               @[@"Default", @"Slightly Darker", @"Darker", @"Softer", @"Almost White"],
+                               @[@0, @1, @2, @3, @4], 0),
+            YTMACEColorDetail(@"Low Contrast Color", @"Used only with Custom Color.",
+                              @"YTMACE.Preference.Appearance.LowContrastColor", @"#8F8F8F")
         ],
         @[
             YTMACEToggleDetail(@"iPhone Duo Layout", @"Fix the layout on iPhone Duo.",

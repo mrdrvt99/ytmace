@@ -5,10 +5,12 @@
 #import "../Downloads/DownloadLog.h"
 #import "../Downloads/DownloadCoordinator.h"
 #import "../Downloads/SABRDownloader.h"
+#import "../Downloads/StreamResolver.h"
 #import "../../Settings/YTMACEDownloadsController.h"
 #import "../../UI/Notice.h"
 
 #import <UIKit/UIKit.h>
+#import <Photos/Photos.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
@@ -539,6 +541,81 @@ static BOOL YTMACERouteCommand(id self, SEL _cmd, id command, id entry, id view,
         }
     }
     return ((BOOL (*)(id, SEL, id, id, id, id, id))OriginalRouteCommand)(self, _cmd, command, entry, view, sender, block);
+}
+
+
+// Save Cover: the playing song's artwork, full size, into Photos.
+static NSURL *YTMACELargeArtworkURL(NSURL *url) {
+    NSString *text = url.absoluteString;
+    // Music's square art (lh3/yt3 googleusercontent) takes its size after "=".
+    if ([text containsString:@"googleusercontent.com"]) {
+        NSRange eq = [text rangeOfString:@"=" options:NSBackwardsSearch];
+        NSString *base = eq.location == NSNotFound ? text : [text substringToIndex:eq.location];
+        return [NSURL URLWithString:[base stringByAppendingString:@"=w2048-h2048-l100-rj"]] ?: url;
+    }
+    // Video thumbnails: the full-size one, when the video has it.
+    NSArray<NSString *> *parts = url.pathComponents;
+    if ([url.host hasSuffix:@"ytimg.com"] && parts.count >= 3 && [parts[1] hasPrefix:@"vi"]) {
+        return [NSURL URLWithString:[NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/maxresdefault.jpg", parts[2]]] ?: url;
+    }
+    return url;
+}
+
+static void YTMACESaveImageDataToPhotos(NSData *data) {
+    void (^save)(void) = ^{
+        [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
+            PHAssetCreationRequest *request = [PHAssetCreationRequest creationRequestForAsset];
+            [request addResourceWithType:PHAssetResourceTypePhoto data:data options:nil];
+        } completionHandler:^(BOOL success, NSError *error) {
+            YTMACEDebugLog(@"cover", @"photos save ok=%d error=%@", success, error.localizedDescription ?: @"none");
+            dispatch_async(dispatch_get_main_queue(), ^{
+                YTMACEShowNotice(YTMACELocalized(success ? @"Saved to Photos" : @"Couldn't save the cover"));
+            });
+        }];
+    };
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
+        if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) { save(); return; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            YTMACEShowNotice(YTMACELocalized(@"YouTube needs permission to add to Photos."));
+        });
+    }];
+}
+
+void YTMACEMusicSaveCover(void) {
+    NSString *videoID = YTMACEPlayingVideoID();
+    YTMACEDebugLog(@"cover", @"save cover video=%@", videoID ?: @"-");
+    if (videoID.length == 0) {
+        YTMACEShowNotice(YTMACELocalized(@"Couldn't save the cover"));
+        return;
+    }
+    YTMACEShowNotice(YTMACELocalized(@"Saving cover"));
+    YTMACEResolvePlayerResponse(videoID, ^(id response, NSError *error) {
+        NSURL *thumbnail = response ? [YTMACEStreamResolver thumbnailURLFromPlayerResponse:response] : nil;
+        NSURL *url = thumbnail ? YTMACELargeArtworkURL(thumbnail) : nil;
+        YTMACEDebugLog(@"cover", @"thumbnail %@ -> %@ error=%@", thumbnail.absoluteString ?: @"-",
+                       url.absoluteString ?: @"-", error.localizedDescription ?: @"none");
+        if (url == nil) {
+            dispatch_async(dispatch_get_main_queue(), ^{ YTMACEShowNotice(YTMACELocalized(@"Couldn't save the cover")); });
+            return;
+        }
+        void (^fetch)(NSURL *, NSURL *) = ^(NSURL *first, NSURL *fallback) {
+            [[NSURLSession.sharedSession dataTaskWithURL:first completionHandler:^(NSData *data, NSURLResponse *reply, NSError *fetchError) {
+                NSInteger status = [reply isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)reply).statusCode : 0;
+                BOOL ok = fetchError == nil && status == 200 && data.length != 0 && [UIImage imageWithData:data] != nil;
+                YTMACEDebugLog(@"cover", @"fetch %@ status=%ld bytes=%lu", first.absoluteString, (long)status, (unsigned long)data.length);
+                if (ok) { YTMACESaveImageDataToPhotos(data); return; }
+                if (fallback != nil && ![fallback isEqual:first]) {
+                    [[NSURLSession.sharedSession dataTaskWithURL:fallback completionHandler:^(NSData *data2, __unused NSURLResponse *r2, NSError *e2) {
+                        if (e2 == nil && data2.length && [UIImage imageWithData:data2] != nil) YTMACESaveImageDataToPhotos(data2);
+                        else dispatch_async(dispatch_get_main_queue(), ^{ YTMACEShowNotice(YTMACELocalized(@"Couldn't save the cover")); });
+                    }] resume];
+                    return;
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{ YTMACEShowNotice(YTMACELocalized(@"Couldn't save the cover")); });
+            }] resume];
+        };
+        fetch(url, thumbnail);
+    });
 }
 
 void YTMACEInstallMusicDownloadHooks(void) {

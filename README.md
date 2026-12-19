@@ -4,8 +4,6 @@ An open-source YouTube Music enhancement for iOS, from the maker of [YTKACE](htt
 
 News, test builds and giveaways: [Telegram](https://t.me/ytkace)
 
-> YTMACE is in early development.
-
 ## Features
 
 | Area | Included |
@@ -16,15 +14,15 @@ News, test builds and giveaways: [Telegram](https://t.me/ytkace)
 | Volume | Volume bar in the player, Volume Boost past 100%, and swipe on the artwork for volume or brightness |
 | SponsorBlock | Skip the non-music parts of music videos |
 | Return YouTube Dislike | Dislike counts on every song |
-| Interface | Light theme (or follow the system), OLED, Liquid Glass, tab bar editing, hidden buttons and menu cleanup |
-| Settings | YTMACE in the account menu, searchable settings, backup and restore, and 17 languages |
+| Interface | Light theme (or follow the system), OLED, Low Contrast, Liquid Glass, tab bar editing, hidden buttons and menu cleanup |
+| Settings | YTMACE in the account menu, searchable settings, backup and restore, Experiments for YouTube Music's test features, and 17 languages |
 
 ## Compatibility
 
 - **iOS:** 17.0 and newer
 - **Architecture:** arm64
-- **YouTube Music:** 9.50
-- **YTMACE:** 0.1.4
+- **YouTube Music:** 9.51
+- **YTMACE:** 0.2.0
 
 ## Install
 

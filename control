@@ -1,6 +1,6 @@
 Package: com.itzzace.ytmace
 Name: YTMACE
-Version: 0.1.4
+Version: 0.2.0
 Architecture: iphoneos-arm64
 Description: Open-source YouTube Music enhancement with downloads, no ads, background playback and interface controls
 Maintainer: itzzace

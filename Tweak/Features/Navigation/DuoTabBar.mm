@@ -357,6 +357,10 @@ static double YTMACEWatchPivotHeight(UIView *self, SEL _cmd) {
     return ((double (*)(id, SEL))YTMACEOrigWatchPivotHeight)(self, _cmd);
 }
 
+// Where the lowered mini player's top edge is (window points), or 0 when the
+// mini player wasn't lowered. Pages' "+ New" button keeps clear of it.
+static CGFloat YTMACELoweredMiniTop;
+
 static IMP YTMACEOrigWatchMinimizedFrame;
 static CGRect YTMACEWatchMinimizedFrame(UIView *self, SEL _cmd, long long layout) {
     CGRect frame = ((CGRect (*)(id, SEL, long long))YTMACEOrigWatchMinimizedFrame)(self, _cmd, layout);
@@ -365,13 +369,25 @@ static CGRect YTMACEWatchMinimizedFrame(UIView *self, SEL _cmd, long long layout
         // height too high (Duo, some Pro Max setups). Put it back on the bar.
         UIView *bar = [self respondsToSelector:@selector(pivotBarView)]
             ? ((UIView *(*)(id, SEL))objc_msgSend)(self, @selector(pivotBarView)) : nil;
-        if (bar == nil || bar.hidden || bar.superview == nil) return frame;
+        if (bar == nil || bar.hidden || bar.superview == nil) { YTMACELoweredMiniTop = 0; return frame; }
         double height = [self respondsToSelector:@selector(pivotBarHeight)]
             ? ((double (*)(id, SEL))objc_msgSend)(self, @selector(pivotBarHeight)) : 0.0;
-        CGFloat top = CGRectGetMinY([bar.superview convertRect:bar.frame toView:self]);
+        // Where the bar rests, not where it is now: it slides away while the
+        // player is open, and the first frames after closing are laid out
+        // before it's back.
+        CGFloat barTop = CGRectGetMinY([bar.superview convertRect:bar.frame toView:self]);
+        CGFloat top = MIN(barTop, CGRectGetHeight(self.bounds) - height);
+        static CGFloat lastGap = -1;
+        CGFloat gap = top - CGRectGetMaxY(frame);
+        if (fabs(gap - lastGap) > 0.5) {
+            YTMACEDebugLog(@"miniplayer", @"gap %.0f (bar now %.0f, resting %.0f, mini bottom %.0f)",
+                           gap, barTop, top, CGRectGetMaxY(frame));
+            lastGap = gap;
+        }
         if (height > 0.0 && fabs((top - CGRectGetMaxY(frame)) - height) < 1.0) {
             YTMACEDebugLog(@"miniplayer", @"lowered by %.0f (bar top %.0f, mini bottom %.0f)", height, top, CGRectGetMaxY(frame));
             frame.origin.y += height;
+            YTMACELoweredMiniTop = CGRectGetMinY([self convertRect:frame toView:nil]);
         }
         return frame;
     }
@@ -446,6 +462,54 @@ static void YTMACEWatchLayoutHeader(UIView *self, SEL _cmd, long long layout) {
     if (!CGRectEqualToRect(frame, header.frame)) header.frame = frame;
 }
 
+// Music leaves the "+ New" button on Library where its floating tab bar
+// layout expects the mini player to sit higher. With the mini player back on
+// the bar, lift the button above it, 20 points clear like Music's own layout.
+static UIButton *YTMACEFindNewButton(UIView *root, int depth) {
+    static Class button, wrapper;
+    if (button == Nil) { button = NSClassFromString(@"MDCButton"); wrapper = NSClassFromString(@"UICollectionViewControllerWrapperView"); }
+    if (root == nil || depth > 6) return nil;
+    for (UIView *sub in root.subviews) {
+        if (button != Nil && [sub isMemberOfClass:button] && [sub.superview isKindOfClass:wrapper] &&
+            CGRectGetHeight(sub.bounds) <= 64.0) return (UIButton *)sub;
+        UIButton *found = YTMACEFindNewButton(sub, depth + 1);
+        if (found != nil) return found;
+    }
+    return nil;
+}
+
+static IMP YTMACEOrigNewButtonSetFrame;
+static void YTMACENewButtonSetFrame(UIView *self, SEL _cmd, CGRect frame) {
+    static Class wrapper;
+    if (wrapper == Nil) wrapper = NSClassFromString(@"UICollectionViewControllerWrapperView");
+    UIView *parent = self.superview;
+    if (YTMACELoweredMiniTop > 0 && parent.window != nil && [parent isKindOfClass:wrapper] &&
+        [self isMemberOfClass:NSClassFromString(@"MDCButton")] && CGRectGetHeight(frame) <= 64.0) {
+        CGFloat bottom = CGRectGetMaxY([parent convertRect:frame toView:nil]);
+        CGFloat limit = YTMACELoweredMiniTop - 20.0;
+        if (bottom > limit + 0.5) {
+            frame.origin.y -= bottom - limit;
+            YTMACEDebugLog(@"miniplayer", @"new button set to y=%.0f (mini top %.0f)", CGRectGetMinY(frame), YTMACELoweredMiniTop);
+        }
+    }
+    ((void (*)(id, SEL, CGRect))YTMACEOrigNewButtonSetFrame)(self, _cmd, frame);
+}
+
+static IMP YTMACEOrigTabViewLayout;
+static void YTMACETabViewLayout(UIView *self, SEL _cmd) {
+    ((void (*)(id, SEL))YTMACEOrigTabViewLayout)(self, _cmd);
+    if (YTMACELoweredMiniTop <= 0 || self.window == nil) return;
+    UIButton *newButton = YTMACEFindNewButton(self, 0);
+    if (newButton == nil || newButton.hidden || newButton.superview == nil) return;
+    CGRect inWindow = [newButton.superview convertRect:newButton.frame toView:nil];
+    CGFloat limit = YTMACELoweredMiniTop - 20.0;
+    if (CGRectGetMaxY(inWindow) <= limit + 0.5) return;
+    CGRect frame = newButton.frame;
+    frame.origin.y -= CGRectGetMaxY(inWindow) - limit;
+    newButton.frame = frame;
+    YTMACEDebugLog(@"miniplayer", @"new button lifted to y=%.0f (mini top %.0f)", CGRectGetMinY(frame), YTMACELoweredMiniTop);
+}
+
 // Called from TabBarHooks.mm's setSelected: hook (a method is hooked once).
 void YTMACEDuoTabsSelectionChanged(UIView *item) {
     if (!DUOIsDuo()) return;
@@ -459,6 +523,10 @@ void YTMACEInstallDuoTabBarHooks(void) {
         // Only the mini player fix applies off the Duo.
         YTMACEInstallInstanceHook(@"YTMWatchView", @"minimizedContainerFrameForLayout:",
                                   (IMP)YTMACEWatchMinimizedFrame, &YTMACEOrigWatchMinimizedFrame);
+        YTMACEInstallInstanceHook(@"YTMTabView", @"layoutSubviews",
+                                  (IMP)YTMACETabViewLayout, &YTMACEOrigTabViewLayout);
+        YTMACEInstallInstanceHook(@"MDCButton", @"setFrame:",
+                                  (IMP)YTMACENewButtonSetFrame, &YTMACEOrigNewButtonSetFrame);
         return;
     }
     YTMACEInstallInstanceHook(@"YTPivotBarView", @"layoutSubviews",
@@ -471,6 +539,10 @@ void YTMACEInstallDuoTabBarHooks(void) {
                               (IMP)YTMACEWatchPivotHeight, &YTMACEOrigWatchPivotHeight);
     YTMACEInstallInstanceHook(@"YTMWatchView", @"minimizedContainerFrameForLayout:",
                               (IMP)YTMACEWatchMinimizedFrame, &YTMACEOrigWatchMinimizedFrame);
+    YTMACEInstallInstanceHook(@"YTMTabView", @"layoutSubviews",
+                              (IMP)YTMACETabViewLayout, &YTMACEOrigTabViewLayout);
+    YTMACEInstallInstanceHook(@"MDCButton", @"setFrame:",
+                              (IMP)YTMACENewButtonSetFrame, &YTMACEOrigNewButtonSetFrame);
     YTMACEInstallInstanceHook(@"YTMWatchView", @"layoutMiniPlayerForLayout:",
                               (IMP)YTMACEWatchLayoutMini, &YTMACEOrigWatchLayoutMini);
     YTMACEInstallInstanceHook(@"YTMContentView", @"setPivotBarVisible:",

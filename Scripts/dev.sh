@@ -3,7 +3,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export THEOS="${THEOS:-$HOME/theos}"
-BASE_IPA="${BASE_IPA:-$HOME/Downloads/com.google.ios.youtubemusic-9.50-eeveedecrypter.ipa}"
+BASE_IPA="${BASE_IPA:-$HOME/Downloads/com.google.ios.youtubemusic-9.51-eeveedecrypter.ipa}"
 OUT_IPA="${OUT_IPA:-$HOME/Downloads/YTMACE_dev.ipa}"
 DEVICE="${DEVICE:-ipad}"
 BUILD_LIMIT="${BUILD_LIMIT:-120}"

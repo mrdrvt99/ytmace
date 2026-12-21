@@ -361,34 +361,53 @@ static double YTMACEWatchPivotHeight(UIView *self, SEL _cmd) {
 // mini player wasn't lowered. Pages' "+ New" button keeps clear of it.
 static CGFloat YTMACELoweredMiniTop;
 
+// Music places the mini player at miniPlayerBottomOffset: the view's height
+// minus pivotBarHeight, the mini player's 64, the network bar, the page
+// insets provider's additionalStickyBottomInset (when _enablePebblesSupport
+// is on) and 8 more for the floating mini player style. With the floating
+// tab bar the provider's inset is the bar again, so the bar is counted twice
+// and the mini player sits a whole bar too high. Give that inset back.
+static BOOL YTMACEMiniCorrected;
+
+static BOOL YTMACEWatchBoolIvar(id view, const char *name) {
+    Ivar ivar = class_getInstanceVariable(object_getClass(view), name);
+    if (ivar == NULL) return NO;
+    const char *type = ivar_getTypeEncoding(ivar);
+    if (type == NULL || (type[0] != 'B' && type[0] != 'c')) return NO;
+    return *((unsigned char *)(__bridge void *)view + ivar_getOffset(ivar)) != 0;
+}
+
+static IMP YTMACEOrigMiniBottomOffset;
+static double YTMACEMiniBottomOffset(UIView *self, SEL _cmd) {
+    double offset = ((double (*)(id, SEL))YTMACEOrigMiniBottomOffset)(self, _cmd);
+    YTMACEMiniCorrected = NO;
+    if (YTMACEWatchBarParked(self) || !YTMACEWatchBoolIvar(self, "_enablePebblesSupport")) return offset;
+    Ivar providerIvar = class_getInstanceVariable(object_getClass(self), "_pageInsetsProvider");
+    id provider = providerIvar != NULL ? object_getIvar(self, providerIvar) : nil;
+    SEL stickySel = NSSelectorFromString(@"additionalStickyBottomInset");
+    if (![provider respondsToSelector:stickySel] || ![self respondsToSelector:@selector(pivotBarHeight)]) return offset;
+    double sticky = ((double (*)(id, SEL))objc_msgSend)(provider, stickySel);
+    double bar = ((double (*)(id, SEL))objc_msgSend)(self, @selector(pivotBarHeight));
+    static double lastSticky = -1;
+    if (fabs(sticky - lastSticky) > 0.5) {
+        YTMACEDebugLog(@"miniplayer", @"bottom offset %.0f, bar %.0f, sticky inset %.0f, floating mini %d",
+                       offset, bar, sticky, YTMACEWatchBoolIvar(self, "_enableFloatingMiniPlayer"));
+        lastSticky = sticky;
+    }
+    if (bar > 0.0 && fabs(sticky - bar) < 1.0) {
+        YTMACEMiniCorrected = YES;
+        return offset + sticky;
+    }
+    return offset;
+}
+
 static IMP YTMACEOrigWatchMinimizedFrame;
 static CGRect YTMACEWatchMinimizedFrame(UIView *self, SEL _cmd, long long layout) {
     CGRect frame = ((CGRect (*)(id, SEL, long long))YTMACEOrigWatchMinimizedFrame)(self, _cmd, layout);
     if (!YTMACEWatchBarParked(self)) {
-        // With the floating tab bar Music can lift the mini player a whole bar
-        // height too high (Duo, some Pro Max setups). Put it back on the bar.
-        UIView *bar = [self respondsToSelector:@selector(pivotBarView)]
-            ? ((UIView *(*)(id, SEL))objc_msgSend)(self, @selector(pivotBarView)) : nil;
-        if (bar == nil || bar.hidden || bar.superview == nil) { YTMACELoweredMiniTop = 0; return frame; }
-        double height = [self respondsToSelector:@selector(pivotBarHeight)]
-            ? ((double (*)(id, SEL))objc_msgSend)(self, @selector(pivotBarHeight)) : 0.0;
-        // Where the bar rests, not where it is now: it slides away while the
-        // player is open, and the first frames after closing are laid out
-        // before it's back.
-        CGFloat barTop = CGRectGetMinY([bar.superview convertRect:bar.frame toView:self]);
-        CGFloat top = MIN(barTop, CGRectGetHeight(self.bounds) - height);
-        static CGFloat lastGap = -1;
-        CGFloat gap = top - CGRectGetMaxY(frame);
-        if (fabs(gap - lastGap) > 0.5) {
-            YTMACEDebugLog(@"miniplayer", @"gap %.0f (bar now %.0f, resting %.0f, mini bottom %.0f)",
-                           gap, barTop, top, CGRectGetMaxY(frame));
-            lastGap = gap;
-        }
-        if (height > 0.0 && fabs((top - CGRectGetMaxY(frame)) - height) < 1.0) {
-            YTMACEDebugLog(@"miniplayer", @"lowered by %.0f (bar top %.0f, mini bottom %.0f)", height, top, CGRectGetMaxY(frame));
-            frame.origin.y += height;
-            YTMACELoweredMiniTop = CGRectGetMinY([self convertRect:frame toView:nil]);
-        }
+        // Remember where the corrected mini player sits, for Library's
+        // "+ New" button below.
+        if (layout == 1) YTMACELoweredMiniTop = YTMACEMiniCorrected ? CGRectGetMinY([self convertRect:frame toView:nil]) : 0;
         return frame;
     }
     NSInteger edge = DUOVerticalBarEdge(self.window);
@@ -523,6 +542,8 @@ void YTMACEInstallDuoTabBarHooks(void) {
         // Only the mini player fix applies off the Duo.
         YTMACEInstallInstanceHook(@"YTMWatchView", @"minimizedContainerFrameForLayout:",
                                   (IMP)YTMACEWatchMinimizedFrame, &YTMACEOrigWatchMinimizedFrame);
+        YTMACEInstallInstanceHook(@"YTMWatchView", @"miniPlayerBottomOffset",
+                                  (IMP)YTMACEMiniBottomOffset, &YTMACEOrigMiniBottomOffset);
         YTMACEInstallInstanceHook(@"YTMTabView", @"layoutSubviews",
                                   (IMP)YTMACETabViewLayout, &YTMACEOrigTabViewLayout);
         YTMACEInstallInstanceHook(@"MDCButton", @"setFrame:",
@@ -539,6 +560,8 @@ void YTMACEInstallDuoTabBarHooks(void) {
                               (IMP)YTMACEWatchPivotHeight, &YTMACEOrigWatchPivotHeight);
     YTMACEInstallInstanceHook(@"YTMWatchView", @"minimizedContainerFrameForLayout:",
                               (IMP)YTMACEWatchMinimizedFrame, &YTMACEOrigWatchMinimizedFrame);
+    YTMACEInstallInstanceHook(@"YTMWatchView", @"miniPlayerBottomOffset",
+                              (IMP)YTMACEMiniBottomOffset, &YTMACEOrigMiniBottomOffset);
     YTMACEInstallInstanceHook(@"YTMTabView", @"layoutSubviews",
                               (IMP)YTMACETabViewLayout, &YTMACEOrigTabViewLayout);
     YTMACEInstallInstanceHook(@"MDCButton", @"setFrame:",

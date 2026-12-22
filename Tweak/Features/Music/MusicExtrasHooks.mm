@@ -468,8 +468,6 @@ static void YTMACEAppendVarint(NSMutableData *out, uint64_t value) {
     } while (value);
 }
 
-typedef NSString * _Nullable (^YTMACELineMap)(NSString *line);
-
 // Rewrites a message, sending each length-delimited field to `child`, which
 // returns new bytes for it or nil to keep it. Other bytes are copied as is.
 // nil when nothing changed or the bytes aren't a message.
@@ -506,29 +504,6 @@ static NSData *YTMACERewriteFields(const uint8_t *b, size_t len, NSData * _Nulla
     return changed ? out : nil;
 }
 
-// Lines live at field 465160965 > 4 > 1 > 1, the same spot YTMACEFindLyrics reads.
-static NSData *YTMACERewriteLyricLines(const uint8_t *b, size_t len, int depth, YTMACELineMap map) {
-    if (depth > 24) return nil;
-    return YTMACERewriteFields(b, len, ^NSData *(uint32_t field, const uint8_t *data, size_t length) {
-        if (field == 465160965) {
-            return YTMACERewriteFields(data, length, ^NSData *(uint32_t inner, const uint8_t *body, size_t bodyLength) {
-                if (inner != 4) return nil;
-                return YTMACERewriteFields(body, bodyLength, ^NSData *(uint32_t part, const uint8_t *item, size_t itemLength) {
-                    if (part != 1) return nil;
-                    return YTMACERewriteFields(item, itemLength, ^NSData *(uint32_t textField, const uint8_t *text, size_t textLength) {
-                        if (textField != 1) return nil;
-                        NSString *line = [[NSString alloc] initWithBytes:text length:textLength encoding:NSUTF8StringEncoding];
-                        NSString *replaced = line != nil ? map(line) : nil;
-                        return replaced != nil ? [replaced dataUsingEncoding:NSUTF8StringEncoding] : nil;
-                    });
-                });
-            });
-        }
-        if (length > 1 && YTMACEEachField(data, length, nil)) return YTMACERewriteLyricLines(data, length, depth + 1, map);
-        return nil;
-    });
-}
-
 static void YTMACECaptureLyrics(NSData *data) {
     if (data.length == 0 || (!YTMACEFeatureEnabled(YTMACESelectableLyricsKey) && !YTMACEFeatureEnabled(YTMACETranslateLyricsKey))) return;
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
@@ -543,20 +518,34 @@ static void YTMACECaptureLyrics(NSData *data) {
 #pragma mark - Lyrics translation
 
 // Music's lyrics Translate button is a Premium upsell on free accounts, and
-// YouTube's server won't send translated lyrics to them. With Translate
-// Lyrics on, the button switches our own translation instead: the lines go
-// to Google Translate and the lyrics are loaded again with each translation
-// under its line.
-static BOOL YTMACELyricsTranslateOn;
+// YouTube's server won't send translated lyrics to them. Music's lyrics view
+// already knows how to show them: the button asks the watch block for a
+// translation (and, for other scripts, a pronunciation) with tokens from the
+// lyrics response, then draws what comes back under each line. With Translate
+// Lyrics on, the response gets our own tokens and a button without the
+// upsell, and the watch block answers them: translations from Google
+// Translate, pronunciations made on the device.
+static NSString * const YTMACETranslationToken = @"ytmace-lyrics-translation";
+static NSString * const YTMACEPronunciationToken = @"ytmace-lyrics-pronunciation";
 static NSMutableDictionary<NSString *, NSString *> *YTMACELyricsTranslations;
 static NSString *YTMACELyricsTranslationLanguage;
-static BOOL YTMACELyricsTranslating;
+static __weak id YTMACELyricsWatchBlock;
 
 static BOOL YTMACELyricsLineNeedsTranslation(NSString *line) {
     NSString *trimmed = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (trimmed.length == 0) return NO;
     NSCharacterSet *letters = NSCharacterSet.letterCharacterSet;
     return [trimmed rangeOfCharacterFromSet:letters].location != NSNotFound;
+}
+
+// Letters outside the Latin alphabet: those lines get a pronunciation too.
+static BOOL YTMACELyricsLineHasOtherScript(NSString *line) {
+    NSCharacterSet *letters = NSCharacterSet.letterCharacterSet;
+    for (NSUInteger i = 0; i < line.length; i++) {
+        unichar c = [line characterAtIndex:i];
+        if (c > 0x024F && !(c >= 0x1E00 && c <= 0x1EFF) && [letters characterIsMember:c]) return YES;
+    }
+    return NO;
 }
 
 // Google's code for the language the app shows.
@@ -569,64 +558,38 @@ static NSString *YTMACELyricsTargetLanguage(void) {
     return code.length ? code.lowercaseString : @"en";
 }
 
-// Loads the open lyrics panel again: its own show command, sent back to the
-// panel container, makes Music fetch the lyrics anew.
-static void YTMACEReloadLyrics(void) {
-    UIWindow *window = nil;
-    for (UIWindow *candidate in UIApplication.sharedApplication.windows) if (candidate.isKeyWindow) window = candidate;
-    Class panelViewClass = NSClassFromString(@"YTEngagementPanelView");
-    NSMutableArray<UIView *> *stack = window != nil ? [NSMutableArray arrayWithObject:window] : [NSMutableArray array];
-    while (stack.count) {
-        UIView *view = stack.lastObject;
-        [stack removeLastObject];
-        [stack addObjectsFromArray:view.subviews];
-        if (panelViewClass == Nil || ![view isKindOfClass:panelViewClass]) continue;
-        UIResponder *responder = view.nextResponder;
-        if (![responder isKindOfClass:UIViewController.class]) continue;
-        UIViewController *panel = (UIViewController *)responder;
-        Ivar ivar = class_getInstanceVariable(object_getClass(panel), "_globalShowEngagementPanelCommand");
-        id command = ivar != NULL ? object_getIvar(panel, ivar) : nil;
-        if (![[command description] containsString:@"music_watch_lyrics_panel"]) continue;
-        UIViewController *container = panel.navigationController.parentViewController;
-        SEL show = NSSelectorFromString(@"handleShowEngagementPanelCommand:");
-        YTMACEDebugLog(@"lyrics", @"reload panel via %@", NSStringFromClass(container.class));
-        // Closed and opened again like a tap on Lyrics, so the lines keep
-        // following the song.
-        SEL hide = NSSelectorFromString(@"handleHideEngagementPanelCommand:animated:");
-        if (![container respondsToSelector:show]) return;
-        if ([container respondsToSelector:hide]) ((void (*)(id, SEL, id, BOOL))objc_msgSend)(container, hide, nil, NO);
-        __weak UIViewController *weakContainer = container;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            UIViewController *strongContainer = weakContainer;
-            if (strongContainer != nil) ((void (*)(id, SEL, id))objc_msgSend)(strongContainer, show, command);
-        });
-        return;
+// Turns the HTML escapes Chrome's translate service sends (&#39;, &amp;...) back into text.
+static NSString *YTMACEUnescapeHTML(NSString *text) {
+    if ([text rangeOfString:@"&"].location == NSNotFound) return text;
+    NSMutableString *out = [text mutableCopy];
+    for (NSArray<NSString *> *pair in @[@[@"&quot;", @"\""], @[@"&#39;", @"'"], @[@"&apos;", @"'"], @[@"&lt;", @"<"], @[@"&gt;", @">"]]) {
+        [out replaceOccurrencesOfString:pair[0] withString:pair[1] options:0 range:NSMakeRange(0, out.length)];
     }
-    YTMACEDebugLog(@"lyrics", @"reload panel: lyrics panel not found");
+    NSRegularExpression *numeric = [NSRegularExpression regularExpressionWithPattern:@"&#(x?)([0-9A-Fa-f]+);" options:0 error:nil];
+    for (NSTextCheckingResult *match in [[numeric matchesInString:out options:0 range:NSMakeRange(0, out.length)] reverseObjectEnumerator]) {
+        BOOL hex = [match rangeAtIndex:1].length > 0;
+        unsigned int value = 0;
+        NSString *digits = [out substringWithRange:[match rangeAtIndex:2]];
+        if (hex) [[NSScanner scannerWithString:digits] scanHexInt:&value];
+        else value = (unsigned int)digits.integerValue;
+        NSString *character = value > 0 ? [[NSString alloc] initWithBytes:&value length:4 encoding:NSUTF32LittleEndianStringEncoding] : nil;
+        if (character != nil) [out replaceCharactersInRange:match.range withString:character];
+    }
+    [out replaceOccurrencesOfString:@"&amp;" withString:@"&" options:0 range:NSMakeRange(0, out.length)];
+    return out;
 }
 
+typedef void (^YTMACETranslationDone)(NSDictionary<NSString *, NSString *> * _Nullable results);
 
-// One chunk at a time, then the next; results go in the cache when all are back.
+// The older address, in pieces short enough for a GET, one after another.
 static void YTMACETranslateChunks(NSArray<NSArray<NSString *> *> *chunks, NSUInteger index, NSString *language,
-                                  NSMutableDictionary<NSString *, NSString *> *results, void (^done)(BOOL ok)) {
-    if (index >= chunks.count) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [YTMACELyricsTranslations addEntriesFromDictionary:results];
-            done(YES);
-        });
-        return;
-    }
+                                  NSMutableDictionary<NSString *, NSString *> *results, YTMACETranslationDone done) {
+    if (index >= chunks.count) { done(results); return; }
     NSArray<NSString *> *chunk = chunks[index];
     NSString *query = [[chunk componentsJoinedByString:@"\n"] stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:
         @"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=%@&dt=t&q=%@", language, query ?: @""]];
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    YTMACEDebugLog(@"lyrics", @"translate url %lu chars", (unsigned long)url.absoluteString.length);
-    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if ([response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode != 200) {
-            YTMACEDebugLog(@"lyrics", @"translate response headers %@ body %@", ((NSHTTPURLResponse *)response).allHeaderFields,
-                           [[NSString alloc] initWithData:[data subdataWithRange:NSMakeRange(0, MIN((NSUInteger)300, data.length))] encoding:NSUTF8StringEncoding]);
-        }
+    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSMutableString *translated = [NSMutableString string];
@@ -638,10 +601,7 @@ static void YTMACETranslateChunks(NSArray<NSArray<NSString *> *> *chunks, NSUInt
         NSArray<NSString *> *parts = [translated componentsSeparatedByString:@"\n"];
         YTMACEDebugLog(@"lyrics", @"translate %lu lines to %@ status=%ld got=%lu error=%@", (unsigned long)chunk.count, language,
                        (long)status, (unsigned long)parts.count, error.localizedDescription ?: @"none");
-        if (parts.count != chunk.count) {
-            dispatch_async(dispatch_get_main_queue(), ^{ done(NO); });
-            return;
-        }
+        if (parts.count != chunk.count) { done(nil); return; }
         [chunk enumerateObjectsUsingBlock:^(NSString *line, NSUInteger i, __unused BOOL *stop) {
             results[line] = [parts[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] ?: @"";
         }];
@@ -649,6 +609,51 @@ static void YTMACETranslateChunks(NSArray<NSArray<NSString *> *> *chunks, NSUInt
     }] resume];
 }
 
+// Chrome's page translation service: the whole song in one request, each
+// line translated on its own. Falls back to the older address if it fails.
+static void YTMACETranslateWithChrome(NSArray<NSString *> *lines, NSString *language, YTMACETranslationDone done) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:@"https://translate-pa.googleapis.com/v1/translateHtml"]];
+    request.HTTPMethod = @"POST";
+    request.timeoutInterval = 8.0;
+    [request setValue:@"application/json+protobuf" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520" forHTTPHeaderField:@"X-Goog-API-Key"];
+    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@[@[lines, @"auto", language], @"wt_lib"] options:0 error:nil];
+    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSArray *parts = [json isKindOfClass:NSArray.class] && [[json firstObject] isKindOfClass:NSArray.class] ? [json firstObject] : nil;
+        YTMACEDebugLog(@"lyrics", @"chrome translate %lu lines to %@ status=%ld got=%lu error=%@", (unsigned long)lines.count, language,
+                       (long)status, (unsigned long)parts.count, error.localizedDescription ?: @"none");
+        if (parts.count == lines.count) {
+            NSMutableDictionary<NSString *, NSString *> *results = [NSMutableDictionary dictionary];
+            [lines enumerateObjectsUsingBlock:^(NSString *line, NSUInteger i, __unused BOOL *stop) {
+                id part = parts[i];
+                results[line] = [part isKindOfClass:NSString.class]
+                    ? [YTMACEUnescapeHTML(part) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] : @"";
+            }];
+            done(results);
+            return;
+        }
+        if (status != 200 && data.length) {
+            YTMACEDebugLog(@"lyrics", @"chrome translate body %@",
+                           [[NSString alloc] initWithData:[data subdataWithRange:NSMakeRange(0, MIN((NSUInteger)200, data.length))] encoding:NSUTF8StringEncoding]);
+        }
+        NSMutableArray<NSArray<NSString *> *> *chunks = [NSMutableArray array];
+        NSMutableArray<NSString *> *current = [NSMutableArray array];
+        NSUInteger size = 0;
+        for (NSString *line in lines) {
+            NSUInteger cost = [line stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet].length + 3;
+            if (current.count && size + cost > 1800) { [chunks addObject:current]; current = [NSMutableArray array]; size = 0; }
+            [current addObject:line];
+            size += cost;
+        }
+        if (current.count) [chunks addObject:current];
+        YTMACETranslateChunks(chunks, 0, language, [NSMutableDictionary dictionary], done);
+    }] resume];
+}
+
+// Each line's translation, from the cache or Google. Calls back on the main queue.
 static void YTMACETranslateLines(NSArray<NSString *> *lines, void (^done)(BOOL ok)) {
     NSString *language = YTMACELyricsTargetLanguage();
     if (![language isEqualToString:YTMACELyricsTranslationLanguage]) {
@@ -660,111 +665,287 @@ static void YTMACETranslateLines(NSArray<NSString *> *lines, void (^done)(BOOL o
         if (YTMACELyricsLineNeedsTranslation(line) && YTMACELyricsTranslations[line] == nil && ![missing containsObject:line]) [missing addObject:line];
     }
     if (missing.count == 0) { done(YES); return; }
-    // GET, split so each address stays under about 2,000 characters.
-    NSMutableArray<NSArray<NSString *> *> *chunks = [NSMutableArray array];
-    NSMutableArray<NSString *> *current = [NSMutableArray array];
-    NSUInteger size = 0;
-    for (NSString *line in missing) {
-        NSUInteger cost = [line stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet].length + 3;
-        if (current.count && size + cost > 1800) { [chunks addObject:current]; current = [NSMutableArray array]; size = 0; }
-        [current addObject:line];
-        size += cost;
-    }
-    if (current.count) [chunks addObject:current];
-    YTMACETranslateChunks(chunks, 0, language, [NSMutableDictionary dictionary], done);
+    YTMACETranslateWithChrome(missing, language, ^(NSDictionary<NSString *, NSString *> *results) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (results != nil && [language isEqualToString:YTMACELyricsTranslationLanguage]) [YTMACELyricsTranslations addEntriesFromDictionary:results];
+            done(results != nil);
+        });
+    });
 }
 
-// The panel's bytes with each line's translation under it, while translation is on.
-static NSData *YTMACETranslatedPanelData(NSData *data) {
-    if (!YTMACELyricsTranslateOn || data.length == 0 || !YTMACEFeatureEnabled(YTMACETranslateLyricsKey)) return data;
+#pragma mark - Lyrics pronunciation
+
+// Korean in the Revised Romanization, with the sound changes between
+// syllables that change how a word is said (낮에는 → najeneun, 있는 → inneun).
+static NSString *YTMACERomanizeKorean(NSString *text) {
+    static NSString *const initials[] = {@"g", @"kk", @"n", @"d", @"tt", @"r", @"m", @"b", @"pp", @"s", @"ss", @"", @"j", @"jj", @"ch", @"k", @"t", @"p", @"h"};
+    static NSString *const medials[] = {@"a", @"ae", @"ya", @"yae", @"eo", @"e", @"yeo", @"ye", @"o", @"wa", @"wae", @"oe", @"yo", @"u", @"wo", @"we", @"wi", @"yu", @"eu", @"ui", @"i"};
+    // Each final as said before a consonant or at the end of a word.
+    static NSString *const finals[] = {@"", @"k", @"k", @"k", @"n", @"n", @"n", @"t", @"l", @"k", @"m", @"p", @"l", @"l", @"p", @"l",
+                                       @"m", @"p", @"p", @"t", @"t", @"ng", @"t", @"t", @"k", @"t", @"p", @"t"};
+    // Before a silent ㅇ the final moves on to the next syllable: what stays, and the initial it becomes (-1: none).
+    static NSString *const stays[] = {@"", @"", @"", @"k", @"", @"n", @"", @"", @"", @"l", @"l", @"l", @"l", @"l", @"l", @"",
+                                      @"", @"", @"p", @"", @"", @"ng", @"", @"", @"", @"", @"", @""};
+    static const int moves[] = {-1, 0, 1, 9, 2, 12, 2, 3, 5, 0, 6, 7, 9, 16, 17, 5, 6, 7, 9, 9, 10, -1, 12, 14, 15, 16, 17, -1};
+    enum { KClass = 1, TClass = 2, PClass = 3 };
+    static const int classes[] = {0, KClass, KClass, KClass, 0, 0, 0, TClass, 0, KClass, 0, PClass, 0, 0, PClass, 0,
+                                  0, PClass, PClass, TClass, TClass, 0, TClass, TClass, KClass, TClass, PClass, TClass};
+
+    NSMutableString *out = [NSMutableString string];
+    NSString *nextInitial = nil;
+    NSUInteger length = text.length;
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < 0xAC00 || c > 0xD7A3) { [out appendFormat:@"%C", c]; nextInitial = nil; continue; }
+        int index = c - 0xAC00, initial = index / 588, medial = (index % 588) / 28, final = index % 28;
+        [out appendString:nextInitial ?: initials[initial]];
+        nextInitial = nil;
+        [out appendString:medials[medial]];
+        if (final == 0) continue;
+        unichar n = i + 1 < length ? [text characterAtIndex:i + 1] : 0;
+        int next = (n >= 0xAC00 && n <= 0xD7A3) ? (n - 0xAC00) / 588 : -1;
+        int kind = classes[final];
+        if (next == 11 && moves[final] >= 0) {
+            [out appendString:stays[final]];
+            nextInitial = initials[moves[final]];
+        } else if (next == 2 || next == 6) {
+            // Nasalized before ㄴ and ㅁ.
+            if (kind == KClass) [out appendString:@"ng"];
+            else if (kind == TClass) [out appendString:@"n"];
+            else if (kind == PClass) [out appendString:@"m"];
+            else if (final == 8 && next == 2) { [out appendString:@"l"]; nextInitial = @"l"; }
+            else [out appendString:finals[final]];
+        } else if (next == 5) {
+            // Before ㄹ: ㄹㄹ and ㄴㄹ are "ll", the others turn it into n.
+            if (final == 8 || final == 4) { [out appendString:@"l"]; nextInitial = @"l"; }
+            else if (kind == KClass) { [out appendString:@"ng"]; nextInitial = @"n"; }
+            else if (kind == PClass) { [out appendString:@"m"]; nextInitial = @"n"; }
+            else { [out appendString:finals[final]]; nextInitial = @"n"; }
+        } else if (next == 18 && kind != 0 && final != 27) {
+            // A final before ㅎ merges with it.
+            [out appendString:@""];
+            nextInitial = kind == KClass ? @"k" : kind == PClass ? @"p" : final == 22 ? @"ch" : @"t";
+        } else if ((final == 27 || final == 6 || final == 15) && (next == 0 || next == 3 || next == 12)) {
+            [out appendString:final == 6 ? @"n" : final == 15 ? @"l" : @""];
+            nextInitial = next == 0 ? @"k" : next == 3 ? @"t" : @"ch";
+        } else {
+            [out appendString:finals[final]];
+        }
+    }
+    return out;
+}
+
+// Japanese as romaji, word by word.
+static NSString *YTMACERomanizeJapanese(NSString *text) {
+    CFStringRef string = (__bridge CFStringRef)text;
+    CFLocaleRef locale = CFLocaleCreate(NULL, CFSTR("ja"));
+    CFStringTokenizerRef tokenizer = CFStringTokenizerCreate(NULL, string, CFRangeMake(0, CFStringGetLength(string)), kCFStringTokenizerUnitWordBoundary, locale);
+    CFRelease(locale);
+    NSMutableString *out = [NSMutableString string];
+    CFIndex end = 0;
+    while (CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone) {
+        CFRange range = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+        // Whatever sits between tokens (spaces, punctuation) stays as it is.
+        if (range.location > end) [out appendString:[text substringWithRange:NSMakeRange(end, range.location - end)]];
+        NSString *token = [text substringWithRange:NSMakeRange(range.location, range.length)];
+        NSString *latin = CFBridgingRelease(CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, kCFStringTokenizerAttributeLatinTranscription));
+        BOOL word = [token rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound;
+        if (word && out.length && ![[NSCharacterSet whitespaceCharacterSet] characterIsMember:[out characterAtIndex:out.length - 1]]) [out appendString:@" "];
+        [out appendString:word && latin.length ? [latin stringByReplacingOccurrencesOfString:@"'" withString:@""] : token];
+        end = range.location + range.length;
+    }
+    if (end < (CFIndex)text.length) [out appendString:[text substringFromIndex:end]];
+    CFRelease(tokenizer);
+    return out;
+}
+
+static NSString *YTMACERomanize(NSString *line) {
+    if (!YTMACELyricsLineHasOtherScript(line)) return line;
+    NSMutableString *out = nil;
+    NSRange kana = [line rangeOfString:@"[\\p{Hiragana}\\p{Katakana}]" options:NSRegularExpressionSearch];
+    NSRange hangul = [line rangeOfString:@"\\p{Hangul}" options:NSRegularExpressionSearch];
+    if (kana.location != NSNotFound) out = [YTMACERomanizeJapanese(line) mutableCopy];
+    else if (hangul.location != NSNotFound) out = [YTMACERomanizeKorean(line) mutableCopy];
+    else out = [line mutableCopy];
+    // Anything left (Chinese, Cyrillic, Greek, Thai...) in Latin letters.
+    CFStringTransform((__bridge CFMutableStringRef)out, NULL, kCFStringTransformToLatin, false);
+    CFStringTransform((__bridge CFMutableStringRef)out, NULL, kCFStringTransformFullwidthHalfwidth, false);
+    [out replaceOccurrencesOfString:@"､" withString:@"," options:0 range:NSMakeRange(0, out.length)];
+    [out replaceOccurrencesOfString:@"｡" withString:@"." options:0 range:NSMakeRange(0, out.length)];
+    return out;
+}
+
+#pragma mark - Lyrics translation results
+
+// Sends lines (nil: failed) to the lyrics view through one of the watch
+// block's signals, the way YouTube's answer would arrive.
+static void YTMACESendLyricsResult(id signal, NSArray<NSString *> *texts) {
+    Class resultClass = NSClassFromString(@"YTBAMusicLyricsTranslationSignalResult");
+    Class lineClass = NSClassFromString(@"YTBAMusicLyricsTranslationSignalResult_TranslatedLyricLineData");
+    SEL update = NSSelectorFromString(@"updateWithValue:");
+    if (resultClass == Nil || lineClass == Nil || ![signal respondsToSelector:update]) return;
+    id result = [resultClass new];
+    NSMutableArray *array = ((id (*)(id, SEL))objc_msgSend)(result, NSSelectorFromString(@"translatedLyricsArray"));
+    for (NSString *text in texts) {
+        id line = [lineClass new];
+        ((void (*)(id, SEL, id))objc_msgSend)(line, NSSelectorFromString(@"setTranslatedLyricText:"), text);
+        [array addObject:line];
+    }
+    // 1 is success, 2 failure.
+    ((void (*)(id, SEL, int))objc_msgSend)(result, NSSelectorFromString(@"setRequestStatus:"), texts != nil ? 1 : 2);
+    ((void (*)(id, SEL, id))objc_msgSend)(signal, update, result);
+}
+
+static id YTMACEWatchBlockSignal(id block, const char *name) {
+    Ivar ivar = block != nil ? class_getInstanceVariable(object_getClass(block), name) : NULL;
+    return ivar != NULL ? object_getIvar(block, ivar) : nil;
+}
+
+// Clears both signals for a new song, so its view doesn't start from the
+// last song's lines.
+static void YTMACEResetLyricsSignals(void) {
+    id block = YTMACELyricsWatchBlock;
+    if (block == nil) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (NSString *name in @[@"_lyricsSignal", @"_pronunciationSignal"]) {
+            id signal = YTMACEWatchBlockSignal(block, name.UTF8String);
+            Class resultClass = NSClassFromString(@"YTBAMusicLyricsTranslationSignalResult");
+            SEL update = NSSelectorFromString(@"updateWithValue:");
+            if (resultClass != Nil && [signal respondsToSelector:update]) ((void (*)(id, SEL, id))objc_msgSend)(signal, update, [resultClass new]);
+        }
+    });
+}
+
+static IMP OriginalRequestLyricsTranslation;
+static id YTMACERequestLyricsTranslation(id self, SEL _cmd, id params, NSError **error) {
+    SEL tokenGetter = NSSelectorFromString(@"translationContinuationToken");
+    NSString *token = [params respondsToSelector:tokenGetter] ? ((id (*)(id, SEL))objc_msgSend)(params, tokenGetter) : nil;
+    BOOL translation = [token isEqualToString:YTMACETranslationToken];
+    BOOL pronunciation = [token isEqualToString:YTMACEPronunciationToken];
+    if (!translation && !pronunciation)
+        return ((id (*)(id, SEL, id, NSError **))OriginalRequestLyricsTranslation)(self, _cmd, params, error);
+    if (error) *error = nil;
+    YTMACELyricsWatchBlock = self;
+    id signal = YTMACEWatchBlockSignal(self, translation ? "_lyricsSignal" : "_pronunciationSignal");
+    // The view matches results to its lines in order, skipping ♪ lines.
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *line in YTMACECapturedLyrics) if (![line containsString:@"\u266a"]) [lines addObject:line];
+    YTMACEDebugLog(@"lyrics", @"%@ requested for %lu lines", translation ? @"translation" : @"pronunciation", (unsigned long)lines.count);
+    if (pronunciation) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSMutableArray<NSString *> *texts = [NSMutableArray array];
+            for (NSString *line in lines) [texts addObject:YTMACERomanize(line)];
+            dispatch_async(dispatch_get_main_queue(), ^{ YTMACESendLyricsResult(signal, texts); });
+        });
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            YTMACETranslateLines(lines, ^(BOOL ok) {
+                if (!ok) { YTMACESendLyricsResult(signal, nil); return; }
+                NSMutableArray<NSString *> *texts = [NSMutableArray array];
+                for (NSString *line in lines) [texts addObject:YTMACELyricsTranslations[line] ?: line];
+                YTMACESendLyricsResult(signal, texts);
+            });
+        });
+    }
+    Class empty = NSClassFromString(@"GPBEmpty");
+    return empty != Nil ? [empty new] : nil;
+}
+
+#pragma mark - Lyrics response
+
+// A copy of a message without one field.
+static NSData *YTMACEDropField(const uint8_t *b, size_t len, uint32_t dropped) {
+    NSMutableData *out = [NSMutableData dataWithCapacity:len];
+    size_t i = 0;
+    while (i < len) {
+        size_t start = i;
+        uint64_t key;
+        if (!YTMACEReadVarint(b, len, &i, &key)) return nil;
+        uint32_t field = (uint32_t)(key >> 3), type = (uint32_t)(key & 7);
+        if (type == 0) { uint64_t v; if (!YTMACEReadVarint(b, len, &i, &v)) return nil; }
+        else if (type == 1) { if (i + 8 > len) return nil; i += 8; }
+        else if (type == 5) { if (i + 4 > len) return nil; i += 4; }
+        else if (type == 2) { uint64_t n; if (!YTMACEReadVarint(b, len, &i, &n) || n > len - i) return nil; i += (size_t)n; }
+        else return nil;
+        if (field != dropped) [out appendBytes:b + start length:i - start];
+    }
+    return out;
+}
+
+static void YTMACEAppendStringField(NSMutableData *out, uint32_t field, NSString *value) {
+    NSData *bytes = [value dataUsingEncoding:NSUTF8StringEncoding];
+    YTMACEAppendVarint(out, ((uint64_t)field << 3) | 2);
+    YTMACEAppendVarint(out, bytes.length);
+    [out appendData:bytes];
+}
+
+static BOOL YTMACEMessageHasField(const uint8_t *b, size_t len, uint32_t wanted) {
+    __block BOOL found = NO;
+    YTMACEEachField(b, len, ^(uint32_t field, __unused const uint8_t *data, __unused size_t length) { if (field == wanted) found = YES; });
+    return found;
+}
+
+// The lyrics data (field 465160965 > 4): field 24 is the Translate toggle,
+// whose two states (1, 2) each hold a button (461054335) with the upsell as
+// its command (4). Without it a tap goes to the lyrics view's own handler.
+// Fields 25 and 28 are the translation and pronunciation tokens.
+static NSData *YTMACEPatchLyricsData(const uint8_t *b, size_t len, BOOL pronunciation) {
+    if (YTMACEMessageHasField(b, len, 25)) return nil; // Premium: already works.
+    NSData *patched = YTMACERewriteFields(b, len, ^NSData *(uint32_t field, const uint8_t *data, size_t length) {
+        if (field != 24) return nil;
+        return YTMACERewriteFields(data, length, ^NSData *(uint32_t toggle, const uint8_t *toggleData, size_t toggleLength) {
+            if (toggle != 479644279) return nil;
+            return YTMACERewriteFields(toggleData, toggleLength, ^NSData *(uint32_t state, const uint8_t *stateData, size_t stateLength) {
+                if (state != 1 && state != 2) return nil;
+                return YTMACERewriteFields(stateData, stateLength, ^NSData *(uint32_t button, const uint8_t *buttonData, size_t buttonLength) {
+                    return button == 461054335 ? YTMACEDropField(buttonData, buttonLength, 4) : nil;
+                });
+            });
+        });
+    });
+    if (patched == nil) return nil;
+    NSMutableData *out = [patched mutableCopy];
+    YTMACEAppendStringField(out, 25, YTMACETranslationToken);
+    if (pronunciation) YTMACEAppendStringField(out, 28, YTMACEPronunciationToken);
+    return out;
+}
+
+static NSData *YTMACERewriteTimedLyrics(const uint8_t *b, size_t len, int depth, BOOL pronunciation) {
+    if (depth > 24) return nil;
+    return YTMACERewriteFields(b, len, ^NSData *(uint32_t field, const uint8_t *data, size_t length) {
+        if (field == 465160965) {
+            return YTMACERewriteFields(data, length, ^NSData *(uint32_t inner, const uint8_t *body, size_t bodyLength) {
+                return inner == 4 ? YTMACEPatchLyricsData(body, bodyLength, pronunciation) : nil;
+            });
+        }
+        if (length > 1 && YTMACEEachField(data, length, nil)) return YTMACERewriteTimedLyrics(data, length, depth + 1, pronunciation);
+        return nil;
+    });
+}
+
+static NSData *YTMACETranslatableLyricsData(NSData *data) {
+    if (data.length == 0 || !YTMACEFeatureEnabled(YTMACETranslateLyricsKey)) return data;
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     NSMutableString *source = [NSMutableString string];
     YTMACEFindLyrics((const uint8_t *)data.bytes, data.length, 0, lines, source);
     if (lines.count == 0) return data;
-    BOOL ready = [YTMACELyricsTargetLanguage() isEqualToString:YTMACELyricsTranslationLanguage];
-    for (NSString *line in lines) {
-        if (YTMACELyricsLineNeedsTranslation(line) && YTMACELyricsTranslations[line] == nil) { ready = NO; break; }
-    }
-    if (!ready && !NSThread.isMainThread && !YTMACELyricsTranslating) {
-        // Music reads lyrics off the main thread: translate them here, before
-        // they're shown, so no reload is needed. Gives up after a few seconds.
-        dispatch_semaphore_t wait = dispatch_semaphore_create(0);
-        __block BOOL ok = NO;
-        YTMACELyricsTranslating = YES;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            YTMACETranslateLines(lines, ^(BOOL success) {
-                YTMACELyricsTranslating = NO;
-                ok = success;
-                dispatch_semaphore_signal(wait);
-            });
-        });
-        dispatch_semaphore_wait(wait, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)));
-        ready = ok;
-    }
-    if (!ready) {
-        // Still missing: translate it, then load it again.
-        if (!YTMACELyricsTranslating) {
-            YTMACELyricsTranslating = YES;
-            YTMACETranslateLines(lines, ^(BOOL ok) {
-                YTMACELyricsTranslating = NO;
-                if (ok && YTMACELyricsTranslateOn) YTMACEReloadLyrics();
-            });
-        }
-        return data;
-    }
-    NSData *rewritten = YTMACERewriteLyricLines((const uint8_t *)data.bytes, data.length, 0, ^NSString *(NSString *line) {
-        NSString *translation = YTMACELyricsTranslations[line];
-        if (translation.length == 0) return nil;
-        // Skip translations that only differ in punctuation or case ("DY" / "D.Y.").
-        NSCharacterSet *other = NSCharacterSet.alphanumericCharacterSet.invertedSet;
-        NSString *a = [[line.lowercaseString componentsSeparatedByCharactersInSet:other] componentsJoinedByString:@""];
-        NSString *b = [[translation.lowercaseString componentsSeparatedByCharactersInSet:other] componentsJoinedByString:@""];
-        if ([a isEqualToString:b]) return nil;
-        return [NSString stringWithFormat:@"%@\n%@", line, translation];
-    });
-    YTMACEDebugLog(@"lyrics", @"translated panel %lu -> %lu", (unsigned long)data.length, (unsigned long)rewritten.length);
+    BOOL pronunciation = NO;
+    for (NSString *line in lines) if (YTMACELyricsLineHasOtherScript(line)) { pronunciation = YES; break; }
+    NSData *rewritten = YTMACERewriteTimedLyrics((const uint8_t *)data.bytes, data.length, 0, pronunciation);
+    YTMACEDebugLog(@"lyrics", @"translate button %@ pronunciation=%d", rewritten != nil ? @"set up" : @"left as is", pronunciation);
+    if (rewritten != nil) YTMACEResetLyricsSignals();
     return rewritten ?: data;
-}
-
-
-// From the command router: the lyrics' Translate button. YES when handled.
-extern "C" BOOL YTMACELyricsTranslateTapped(void) {
-    if (!YTMACEFeatureEnabled(YTMACETranslateLyricsKey)) return NO;
-    if (YTMACELyricsTranslateOn) {
-        YTMACELyricsTranslateOn = NO;
-        YTMACEDebugLog(@"lyrics", @"translation off");
-        YTMACEReloadLyrics();
-        return YES;
-    }
-    NSArray<NSString *> *lines = YTMACECapturedLyrics;
-    if (lines.count == 0) {
-        YTMACEShowNotice(YTMACELocalized(@"Couldn't translate the lyrics"));
-        return YES;
-    }
-    YTMACELyricsTranslateOn = YES;
-    YTMACEShowNotice(YTMACELocalized(@"Translating lyrics"));
-    YTMACELyricsTranslating = YES;
-    YTMACETranslateLines(lines, ^(BOOL ok) {
-        YTMACELyricsTranslating = NO;
-        if (!ok) {
-            YTMACELyricsTranslateOn = NO;
-            YTMACEShowNotice(YTMACELocalized(@"Couldn't translate the lyrics"));
-            return;
-        }
-        YTMACEReloadLyrics();
-    });
-    return YES;
 }
 
 static IMP OriginalPanelResponseInit, OriginalPanelResponseMerge;
 static id YTMACEPanelResponseInit(id self, SEL _cmd, NSData *data, id registry, NSError **error) {
     YTMACECaptureLyrics(data);
-    data = YTMACETranslatedPanelData(data);
+    data = YTMACETranslatableLyricsData(data);
     return ((id (*)(id, SEL, NSData *, id, NSError **))OriginalPanelResponseInit)(self, _cmd, data, registry, error);
 }
 static void YTMACEPanelResponseMerge(id self, SEL _cmd, NSData *data, id registry) {
     YTMACECaptureLyrics(data);
-    data = YTMACETranslatedPanelData(data);
+    data = YTMACETranslatableLyricsData(data);
     ((void (*)(id, SEL, NSData *, id))OriginalPanelResponseMerge)(self, _cmd, data, registry);
 }
 
@@ -943,6 +1124,8 @@ void YTMACEInstallMusicExtrasHooks(void) {
     YTMACEInstallInstanceHook(@"YTIPanelResponse", @"mergeFromData:extensionRegistry:",
                               (IMP)YTMACEPanelResponseMerge, &OriginalPanelResponseMerge);
     YTMACEInstallInstanceHook(@"YTEngagementPanelView", @"layoutSubviews", (IMP)YTMACEPanelLayout, &OriginalPanelLayout);
+    YTMACEInstallInstanceHook(@"YTMMusicWatchBlockImpl", @"requestLyricsTranslation:error:",
+                              (IMP)YTMACERequestLyricsTranslation, &OriginalRequestLyricsTranslation);
     YTMACEInstallInstanceHook(@"YTMQueueConfigImpl", @"noVideoModeEnabledForMusic",
                               (IMP)YTMACENoVideoMusic, &OriginalNoVideoMusic);
     YTMACEInstallInstanceHook(@"YTMQueueConfigImpl", @"noVideoModeEnabledForPodcasts",

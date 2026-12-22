@@ -1444,5 +1444,3 @@ This requires a YouTube restart to take effect." = "✅ 再生の復帰機能は
 "Couldn't save the cover" = "カバーを保存できませんでした";
 "Translate Lyrics" = "歌詞を翻訳";
 "The Translate button in Lyrics shows a translation under each line, using Google Translate." = "歌詞の翻訳ボタンで各行の下に訳を表示します（Google 翻訳を使用）。";
-"Translating lyrics" = "歌詞を翻訳中";
-"Couldn't translate the lyrics" = "歌詞を翻訳できませんでした";

@@ -1442,3 +1442,7 @@ This requires a YouTube restart to take effect." = "✅ 播放恢复钩子将在
 "Hold the artwork to save it to Photos." = "长按封面将其保存到照片。";
 "Saving cover" = "正在保存封面";
 "Couldn't save the cover" = "无法保存封面";
+"Translate Lyrics" = "翻译歌词";
+"The Translate button in Lyrics shows a translation under each line, using Google Translate." = "歌词中的翻译按钮会在每行下方显示译文，使用 Google 翻译。";
+"Translating lyrics" = "正在翻译歌词";
+"Couldn't translate the lyrics" = "无法翻译歌词";

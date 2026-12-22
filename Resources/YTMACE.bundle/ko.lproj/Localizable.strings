@@ -1442,3 +1442,7 @@ This requires a YouTube restart to take effect." = "✅ 재생 복구 기능이 
 "Hold the artwork to save it to Photos." = "아트워크를 길게 눌러 사진에 저장합니다.";
 "Saving cover" = "커버 저장 중";
 "Couldn't save the cover" = "커버를 저장할 수 없습니다";
+"Translate Lyrics" = "가사 번역";
+"The Translate button in Lyrics shows a translation under each line, using Google Translate." = "가사의 번역 버튼을 누르면 각 줄 아래에 번역이 표시됩니다(Google 번역 사용).";
+"Translating lyrics" = "가사 번역 중";
+"Couldn't translate the lyrics" = "가사를 번역할 수 없습니다";

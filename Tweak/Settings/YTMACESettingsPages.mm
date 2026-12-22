@@ -2729,6 +2729,8 @@ static NSDictionary *YTMACEMusicPlayerDefinition(void) {
                                @"YTMACE.Preference.Music.SkipContentWarning"),
             YTMACEToggleDetail(@"Selectable Lyrics", @"Select and copy lines in the Lyrics tab.",
                                @"YTMACE.Preference.Music.SelectableLyrics"),
+            YTMACEToggleDetail(@"Translate Lyrics", @"The Translate button in Lyrics shows a translation under each line, using Google Translate.",
+                               @"YTMACE.Preference.Music.TranslateLyrics"),
             YTMACEToggleDetail(@"Save Cover", @"Hold the artwork to save it to Photos.",
                                @"YTMACE.Preference.Music.SaveCover")
         ],

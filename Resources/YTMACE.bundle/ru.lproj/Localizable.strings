@@ -1442,3 +1442,7 @@ This requires a YouTube restart to take effect." = "✅ Восстановлен
 "Hold the artwork to save it to Photos." = "Удерживайте обложку, чтобы сохранить её в Фото.";
 "Saving cover" = "Сохранение обложки";
 "Couldn't save the cover" = "Не удалось сохранить обложку";
+"Translate Lyrics" = "Перевод текстов песен";
+"The Translate button in Lyrics shows a translation under each line, using Google Translate." = "Кнопка «Перевести» в тексте песни показывает перевод под каждой строкой через Google Переводчик.";
+"Translating lyrics" = "Переводим текст";
+"Couldn't translate the lyrics" = "Не удалось перевести текст";

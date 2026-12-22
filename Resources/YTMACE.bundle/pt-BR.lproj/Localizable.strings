@@ -1400,3 +1400,7 @@
 "Hold the artwork to save it to Photos." = "Segure a capa para salvá-la no Fotos.";
 "Saving cover" = "Salvando capa";
 "Couldn't save the cover" = "Não foi possível salvar a capa";
+"Translate Lyrics" = "Traduzir letras";
+"The Translate button in Lyrics shows a translation under each line, using Google Translate." = "O botão Traduzir da letra mostra uma tradução abaixo de cada linha, com o Google Tradutor.";
+"Translating lyrics" = "Traduzindo a letra";
+"Couldn't translate the lyrics" = "Não foi possível traduzir a letra";

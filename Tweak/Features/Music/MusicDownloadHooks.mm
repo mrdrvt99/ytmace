@@ -421,8 +421,16 @@ static BOOL YTMACEViewIsInPlayer(UIView *view) {
 // (panel PApremium_upsell, params igkCCA4=) with no ID in it, so the target
 // comes from where it was tapped: the player's song, or the ⋯ menu's song or
 // playlist.
+extern "C" BOOL YTMACELyricsTranslateTapped(void);
 static IMP OriginalRouteCommand;
 static BOOL YTMACERouteCommand(id self, SEL _cmd, id command, id entry, id view, id sender, id block) {
+    {
+        NSString *text = [command description] ?: @"";
+        // Lyrics Translate: our own translation instead of the Premium upsell.
+        if ([text containsString:@"PApremium_upsell"] && [text containsString:@"igkCCAo"] && YTMACELyricsTranslateTapped()) {
+            return YES;
+        }
+    }
     if (YTMACEDownloadsEnabled()) {
         NSString *text = [command description] ?: @"";
         // The Download upsell carries params "igkCCA4=" (its reason code);

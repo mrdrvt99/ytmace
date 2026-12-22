@@ -1442,3 +1442,7 @@ This requires a YouTube restart to take effect." = "✅ چاککەرەکانی �
 "Hold the artwork to save it to Photos." = "پەنجە لەسەر بەرگەکە ڕابگرە بۆ پاشەکەوتکردنی لە وێنەکان.";
 "Saving cover" = "بەرگ پاشەکەوت دەکرێت";
 "Couldn't save the cover" = "نەتوانرا بەرگەکە پاشەکەوت بکرێت";
+"Translate Lyrics" = "وەرگێڕانی گۆرانی";
+"The Translate button in Lyrics shows a translation under each line, using Google Translate." = "دوگمەی وەرگێڕان لە گۆرانیدا وەرگێڕانێک لە ژێر هەر هێڵێک پیشان دەدات، بە Google Translate.";
+"Translating lyrics" = "گۆرانی وەردەگێڕدرێت";
+"Couldn't translate the lyrics" = "نەتوانرا گۆرانییەکە وەربگێڕدرێت";

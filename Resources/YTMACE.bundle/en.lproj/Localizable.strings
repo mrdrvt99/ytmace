@@ -1459,3 +1459,7 @@ This requires a YouTube restart to take effect.";
 "Hold the artwork to save it to Photos." = "Hold the artwork to save it to Photos.";
 "Saving cover" = "Saving cover";
 "Couldn't save the cover" = "Couldn't save the cover";
+"Translate Lyrics" = "Translate Lyrics";
+"The Translate button in Lyrics shows a translation under each line, using Google Translate." = "The Translate button in Lyrics shows a translation under each line, using Google Translate.";
+"Translating lyrics" = "Translating lyrics";
+"Couldn't translate the lyrics" = "Couldn't translate the lyrics";

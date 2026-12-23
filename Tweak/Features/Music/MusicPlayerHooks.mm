@@ -447,8 +447,45 @@ static void YTMACELayoutSleepButton(UIView *self) {
 
 extern id YTMACESponsorActiveController(void);
 
+// The player view controller itself has no rate; it lives on the active
+// video's rate model.
+static UIViewController *YTMACEFindPlayerController(UIViewController *root, Class cls, NSUInteger depth) {
+    if (root == nil || cls == Nil || depth > 12) return nil;
+    if ([root isKindOfClass:cls]) return root;
+    for (UIViewController *child in root.childViewControllers) {
+        UIViewController *found = YTMACEFindPlayerController(child, cls, depth + 1);
+        if (found != nil) return found;
+    }
+    return YTMACEFindPlayerController(root.presentedViewController, cls, depth + 1);
+}
+
 static double YTMACEMusicCurrentRate(void) {
     id player = YTMACESponsorActiveController();
+    if (player == nil) {
+        UIWindow *window = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) window = w;
+        }
+        player = YTMACEFindPlayerController(window.rootViewController, NSClassFromString(@"YTPlayerViewController"), 0);
+    }
+    @try {
+        id video = [player respondsToSelector:NSSelectorFromString(@"activeVideo")] ? [player valueForKey:@"activeVideo"] : nil;
+        SEL modelSel = NSSelectorFromString(@"activePlaybackRateModel");
+        id model = [video respondsToSelector:modelSel] ? ((id (*)(id, SEL))objc_msgSend)(video, modelSel) : nil;
+        SEL rateSel = NSSelectorFromString(@"activeRate");
+        if ([model respondsToSelector:rateSel]) {
+            float rate = ((float (*)(id, SEL))objc_msgSend)(model, rateSel);
+            if (rate >= 0.25f && rate <= 5.0f) return rate;
+        }
+        // 8.x keeps the rate on the video itself.
+        SEL videoRate = NSSelectorFromString(@"playbackRate");
+        if (model == nil && [video respondsToSelector:videoRate] &&
+            [video methodSignatureForSelector:videoRate].methodReturnType[0] == 'f') {
+            float rate = ((float (*)(id, SEL))objc_msgSend)(video, videoRate);
+            if (rate >= 0.25f && rate <= 5.0f) return rate;
+        }
+    } @catch (__unused id e) {}
     for (NSString *name in @[@"playbackRate", @"currentPlaybackRate"]) {
         SEL selector = NSSelectorFromString(name);
         if (![player respondsToSelector:selector]) continue;

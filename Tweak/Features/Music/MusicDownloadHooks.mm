@@ -621,8 +621,12 @@ void YTMACEMusicSaveCover(void) {
 void YTMACEInstallMusicDownloadHooks(void) {
     YTMACEInstallInstanceHook(@"YTQueueController", @"nowPlayingVideo", (IMP)YTMACENowPlayingVideo, &OriginalNowPlayingVideo);
     YTMACEInstallPlaylistAuthHooks();
-    YTMACEInstallInstanceHook(@"YTAccountScopedCommandRouterImpl", @"handleCommand:entry:fromView:sender:completionBlock:",
-                              (IMP)YTMACERouteCommand, &OriginalRouteCommand);
+    // Older Music builds (9.39 and earlier) name the router without "Impl".
+    NSString *router = NSClassFromString(@"YTAccountScopedCommandRouterImpl") != Nil
+        ? @"YTAccountScopedCommandRouterImpl" : @"YTAccountScopedCommandRouter";
+    BOOL routed = YTMACEInstallInstanceHook(router, @"handleCommand:entry:fromView:sender:completionBlock:",
+                                            (IMP)YTMACERouteCommand, &OriginalRouteCommand);
+    YTMACEDownloadLog(@"music", @"command router %@ hooked=%d", router, routed);
     YTMACEInstallInstanceHook(@"YTMMenuController", @"showMenuWithMenuRenderer:fromView:entry:firstResponder:",
                               (IMP)YTMACEShowMenuForDownloads, &OriginalShowMenu);
     YTMACEInstallInstanceHook(@"YTYPCGetOfflineUpsellEndpointCommandHandlerImpl", @"executeWithCommand:entry:fromView:sender:",

@@ -19,10 +19,19 @@ News, test builds and giveaways: [Telegram](https://t.me/ytkace)
 
 ## Compatibility
 
-- **iOS:** 17.0 and newer
+- **iOS:** 15.0 and newer (tweak packages); the prebuilt IPAs follow their YouTube Music base
 - **Architecture:** arm64
-- **YouTube Music:** 9.51
-- **YTMACE:** 0.2.0
+- **YouTube Music:** 8.21.3 and newer
+- **YTMACE:** 0.2.1
+
+YouTube Music 9.51 requires iOS 17, so two IPAs are published:
+
+| IPA | YouTube Music base | iOS |
+| --- | --- | --- |
+| `YTMACE_0.2.1_YouTubeMusic_9.39.2.ipa` | 9.39.2 | 16.0 and newer |
+| `YTMACE_0.2.1_YouTubeMusic_9.51.1.ipa` | 9.51.1 | 17.0 and newer |
+
+Pick the 9.51.1 build unless you are on iOS 16. On iOS 15, use the tweak package with YouTube Music 8.21.3, the last version for iOS 15.
 
 ## Install
 

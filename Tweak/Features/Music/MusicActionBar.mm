@@ -93,13 +93,18 @@ static bool YTMACEHas(const std::string &data, const char *needle) {
     return memmem(data.data(), data.size(), needle, strlen(needle)) != NULL;
 }
 
+static bool YTMACEHasDislikeIcon(const std::string &data) {
+    return YTMACEHas(data, "/thumb_down") || YTMACEHas(data, "yt_outline_thumb_down_");
+}
+
 static NSString *YTMACEMusicButtonName(const std::string &button) {
-    if (YTMACEHas(button, "/thumb_up_")) return @"Like";
+    // 9.x icons are "youtube_outline_experimental/<name>_", 8.x are "yt_outline_<name>_".
+    if (YTMACEHas(button, "/thumb_up_") || YTMACEHas(button, "yt_outline_thumb_up_")) return @"Like";
     if (YTMACEHas(button, "/quote_")) return @"Lyrics";
-    if (YTMACEHas(button, "/text_bubble_")) return @"Comments";
-    if (YTMACEHas(button, "/playlist_add_")) return @"Save";
-    if (YTMACEHas(button, "/share_")) return @"Share";
-    if (YTMACEHas(button, "/mix_")) return @"Radio";
+    if (YTMACEHas(button, "/text_bubble_") || YTMACEHas(button, "yt_outline_message_bubble_")) return @"Comments";
+    if (YTMACEHas(button, "/playlist_add_") || YTMACEHas(button, "yt_outline_list_add_")) return @"Save";
+    if (YTMACEHas(button, "/share_") || YTMACEHas(button, "yt_outline_share_")) return @"Share";
+    if (YTMACEHas(button, "/mix_") || YTMACEHas(button, "yt_outline_youtube_mix_")) return @"Radio";
     if (YTMACEHas(button, "Download")) return @"Download";
     return nil;
 }
@@ -198,12 +203,12 @@ static NSString *YTMACEMusicDislikeVideo;
 static NSNumber *YTMACEMusicDislikeValue;
 
 static void YTMACECollectDislikeLabels(const std::string &message, int depth) {
-    if (depth > 20 || !YTMACEHas(message, "/thumb_down")) return;
+    if (depth > 20 || !YTMACEHasDislikeIcon(message)) return;
     std::vector<PBField> fields;
     if (!PBParse(message, fields)) return;
     bool isButton = false;
     for (PBField &field : fields) {
-        if (field.number == 2 && field.type == 2 && field.bytes.size() < 80 && YTMACEHas(field.bytes, "/thumb_down")) isButton = true;
+        if (field.number == 2 && field.type == 2 && field.bytes.size() < 80 && YTMACEHasDislikeIcon(field.bytes)) isButton = true;
     }
     if (isButton) {
         for (PBField &field : fields) {
@@ -222,13 +227,13 @@ static void YTMACECollectDislikeLabels(const std::string &message, int depth) {
 }
 
 __attribute__((unused)) static bool YTMACEAddDislikeText(std::string &message, const std::string &text, int depth) {
-    if (depth > 20 || !YTMACEHas(message, "/thumb_down")) return false;
+    if (depth > 20 || !YTMACEHasDislikeIcon(message)) return false;
     std::vector<PBField> fields;
     if (!PBParse(message, fields)) return false;
     size_t iconIndex = SIZE_MAX;
     bool hasText = false;
     for (size_t i = 0; i < fields.size(); i++) {
-        if (fields[i].number == 2 && fields[i].type == 2 && YTMACEHas(fields[i].bytes, "/thumb_down")) iconIndex = i;
+        if (fields[i].number == 2 && fields[i].type == 2 && YTMACEHasDislikeIcon(fields[i].bytes)) iconIndex = i;
         if (fields[i].number == 3 && fields[i].type == 2) hasText = true;
     }
     if (iconIndex != SIZE_MAX && fields[iconIndex].bytes.size() < 80) {
@@ -303,7 +308,7 @@ static bool YTMACERewriteButtons(std::string &holder, NSArray *order, NSMutableA
 }
 
 static bool YTMACERewriteMusicBar(std::string &message, int depth, NSArray *order, NSMutableArray *seen) {
-    if (depth > 24 || !YTMACEHas(message, YTMACEMusicBarGuide)) return false;
+    if (depth > 24 || (!YTMACEHas(message, YTMACEMusicBarGuide) && !YTMACEHas(message, "yt_outline_"))) return false;
     std::vector<PBField> fields;
     if (!PBParse(message, fields)) return false;
     bool changed = false, holdsBar = false;

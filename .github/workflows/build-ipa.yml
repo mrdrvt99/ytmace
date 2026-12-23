@@ -4,8 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: YouTube Music IPA URL (decrypted, 9.51)
+        description: YouTube Music IPA URL (iOS 16 base, 9.39.2)
         required: true
+        default: "https://www.dropbox.com/scl/fi/93spr581xighiiy3c3i8z/com.google.ios.youtubemusic-9.39.2-decrypted.ipa?rlkey=2npzv15u3j3gbubxl9fok6euk&st=scbqdfsg&dl=1"
+        type: string
+      ipa_url_ios17:
+        description: Second YouTube Music IPA URL (iOS 17+ base, 9.51). Leave empty to build one IPA.
+        required: false
+        default: "https://www.dropbox.com/scl/fi/dcosm8914uy2hsawkqe0d/com.google.ios.youtubemusic-9.51-eeveedecrypter.ipa?rlkey=yftxfipqjyme8cq7rrb3bihb1&st=vt8p8ii6&dl=1"
         type: string
 
 permissions:
@@ -15,9 +21,38 @@ jobs:
   build:
     uses: ./.github/workflows/build-deb.yml
 
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - name: Collect IPA bases
+        id: targets
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+          IPA_URL_IOS17: ${{ inputs.ipa_url_ios17 }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          targets = [{"label": "ios16", "url": os.environ["IPA_URL"]}]
+          second = os.environ.get("IPA_URL_IOS17", "").strip()
+
+          if second:
+              targets.append({"label": "ios17", "url": second})
+
+          print("targets=" + json.dumps(targets))
+          PY
+
   package:
-    needs: build
+    needs: [build, plan]
     runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+
     steps:
       - uses: actions/checkout@v7
 
@@ -33,11 +68,12 @@ jobs:
 
       - name: Download YouTube Music IPA
         env:
-          IPA_URL: ${{ inputs.ipa_url }}
+          IPA_URL: ${{ matrix.target.url }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test -n "$IPA_URL"
+
           if [[ "$IPA_URL" == "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/"* ]]; then
             curl --fail --location --retry 3 --retry-all-errors \
               --header "Accept: application/octet-stream" \
@@ -47,8 +83,11 @@ jobs:
             curl --fail --location --retry 3 --retry-all-errors \
               "$IPA_URL" --output YouTubeMusic.ipa
           fi
+
           unzip -tq YouTubeMusic.ipa
+
           file_type="$(file --mime-type -b YouTubeMusic.ipa)"
+
           if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
             echo "Unsupported IPA file type: $file_type" >&2
             exit 1
@@ -56,36 +95,55 @@ jobs:
 
       - name: Inject YTMACE
         id: inject
+        env:
+          TARGET_LABEL: ${{ matrix.target.label }}
         run: |
           set -euo pipefail
           shopt -s nullglob
+
           debs=(packages/*.deb)
+
           if [[ ${#debs[@]} -ne 1 ]]; then
             echo "Expected exactly one rootless DEB, found ${#debs[@]}" >&2
             exit 1
           fi
+
           mkdir -p deb-root
           dpkg-deb -x "${debs[0]}" deb-root
+
           dylib="deb-root/var/jb/Library/MobileSubstrate/DynamicLibraries/YTMACE.dylib"
           test -f "$dylib"
+
           export LDID="$(brew --prefix)/bin/ldid"
+
           tweak_version="$(awk '/^Version:/ {print $2}' control)"
+
           music_version="$(python3 - <<'PY'
           import plistlib
           import zipfile
 
           with zipfile.ZipFile("YouTubeMusic.ipa") as archive:
-              apps = sorted({name.split("/")[1] for name in archive.namelist() if name.startswith("Payload/") and name.endswith(".app/Info.plist")})
+              apps = sorted({
+                  name.split("/")[1]
+                  for name in archive.namelist()
+                  if name.startswith("Payload/") and name.endswith(".app/Info.plist")
+              })
+
               if len(apps) != 1:
                   raise SystemExit(f"Expected one app in IPA, found {len(apps)}")
+
               info_path = f"Payload/{apps[0]}/Info.plist"
               info = plistlib.loads(archive.read(info_path))
+
               print(info["CFBundleShortVersionString"])
           PY
           )"
-          output="YTMACE_${tweak_version}_YouTubeMusic_${music_version}.ipa"
+
+          output="YTMACE_${tweak_version}_YouTubeMusic_${music_version}_${TARGET_LABEL}.ipa"
+
           bash Scripts/sideload-repack.sh YouTubeMusic.ipa "$dylib" "$output"
           bash Tools/verify-artifacts.sh "$dylib" "$output"
+
           echo "ipa=$output" >> "$GITHUB_OUTPUT"
           echo "tweak_version=$tweak_version" >> "$GITHUB_OUTPUT"
           echo "music_version=$music_version" >> "$GITHUB_OUTPUT"
@@ -96,8 +154,11 @@ jobs:
           TWEAK_VERSION: ${{ steps.inject.outputs.tweak_version }}
         run: |
           set -euo pipefail
+
           tag="v${TWEAK_VERSION}"
+
           gh api "repos/itzzace/ytmace/releases/tags/${tag}" > upstream-release.json
+
           python3 - <<'PY'
           import json
           import os
@@ -107,12 +168,15 @@ jobs:
               release = json.load(handle)
 
           expected_tag = f"v{os.environ['TWEAK_VERSION']}"
+
           if release.get("tag_name") != expected_tag:
               sys.exit(f"Upstream release tag mismatch: expected {expected_tag}")
+
           if release.get("draft") or release.get("prerelease"):
               sys.exit(f"Upstream release {expected_tag} is not a stable published release")
 
           notes = (release.get("body") or "").strip()
+
           if not notes:
               sys.exit(f"Upstream release {expected_tag} has no release notes")
 
@@ -125,10 +189,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IPA_PATH: ${{ steps.inject.outputs.ipa }}
           TWEAK_VERSION: ${{ steps.inject.outputs.tweak_version }}
+          TARGET_LABEL: ${{ matrix.target.label }}
         run: |
           set -euo pipefail
+
           tag="v${TWEAK_VERSION}"
           title="YTMACE ${tag}"
+
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$IPA_PATH" --clobber
             gh release edit "$tag" --title "$title" --notes-file release-notes.md
@@ -137,4 +204,5 @@ jobs:
               --title "$title" \
               --notes-file release-notes.md
           fi
+
           gh release view "$tag" --json url,assets

@@ -33,6 +33,11 @@ static BOOL YTMACEInstallHook(NSString *className,
     }
 
     Class cls = NSClassFromString(className);
+    // Older Music builds (9.39 and earlier) name many classes without "Impl".
+    if (cls == Nil && [className hasSuffix:@"Impl"]) {
+        className = [className substringToIndex:className.length - 4];
+        cls = NSClassFromString(className);
+    }
     if (cls == Nil) {
         return NO;
     }

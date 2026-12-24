@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       ipa_url_ios16:
-        description: YouTube Music IPA URL (iOS 16 base, 9.39.2)
+        description: YouTube Music IPA URL (iOS 16 base, 9.39.2), used only if iOS 16 is enabled
         required: false
         default: "https://www.dropbox.com/scl/fi/93spr581xighiiy3c3i8z/com.google.ios.youtubemusic-9.39.2-decrypted.ipa?rlkey=2npzv15u3j3gbubxl9fok6euk&st=scbqdfsg&dl=1"
         type: string
@@ -119,7 +119,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: YTMACE-*
+          pattern: YTMACE-IPA-*
           path: dist
           merge-multiple: true
 

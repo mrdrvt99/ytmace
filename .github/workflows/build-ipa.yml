@@ -4,14 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: YouTube Music IPA URL (iOS 16 base, 9.39.2)
+        description: YouTube Music IPA URL (iOS 17+ base, 9.51)
         required: true
-        default: "https://www.dropbox.com/scl/fi/93spr581xighiiy3c3i8z/com.google.ios.youtubemusic-9.39.2-decrypted.ipa?rlkey=2npzv15u3j3gbubxl9fok6euk&st=scbqdfsg&dl=1"
+        default: ""
         type: string
-      ipa_url_ios17:
-        description: Second YouTube Music IPA URL (iOS 17+ base, 9.51). Leave empty to build one IPA.
+      build_ios16:
+        description: Also build the iOS 16 IPA
         required: false
-        default: "https://www.dropbox.com/scl/fi/dcosm8914uy2hsawkqe0d/com.google.ios.youtubemusic-9.51-eeveedecrypter.ipa?rlkey=yftxfipqjyme8cq7rrb3bihb1&st=vt8p8ii6&dl=1"
+        default: false
+        type: boolean
+      ipa_url_ios16:
+        description: YouTube Music IPA URL (iOS 16 base, 9.39.2)
+        required: false
+        default: "https://www.dropbox.com/scl/fi/93spr581xighiiy3c3i8z/com.google.ios.youtubemusic-9.39.2-decrypted.ipa?rlkey=2npzv15u3j3gbubxl9fok6euk&st=scbqdfsg&dl=1"
         type: string
 
 permissions:
@@ -21,53 +26,39 @@ jobs:
   build:
     uses: ./.github/workflows/build-deb.yml
 
-  plan:
-    runs-on: ubuntu-latest
-    outputs:
-      targets: ${{ steps.targets.outputs.targets }}
-    steps:
-      - name: Collect IPA bases
-        id: targets
-        env:
-          IPA_URL: ${{ inputs.ipa_url }}
-          IPA_URL_IOS17: ${{ inputs.ipa_url_ios17 }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          import os
-
-          targets = [{"label": "ios16", "url": os.environ["IPA_URL"]}]
-          second = os.environ.get("IPA_URL_IOS17", "").strip()
-          if second:
-              targets.append({"label": "ios17", "url": second})
-          print("targets=" + json.dumps(targets))
-          PY
-
   package:
-    needs: [build, plan]
-    runs-on: macos-latest
+    needs: build
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+        target: ${{ fromJSON(inputs.build_ios16 && '["ios17","ios16"]' || '["ios17"]') }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v8
         with:
           name: YTMACE-deb-rootless
           path: packages
 
-      - uses: levibostian/action-hide-sensitive-inputs@v1
-
       - name: Setup
         run: brew install ldid dpkg
 
       - name: YouTube Music
         env:
-          IPA_URL: ${{ matrix.target.url }}
+          TARGET: ${{ matrix.target }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          key=ipa_url
+          if [[ "$TARGET" == "ios16" ]]; then
+            key=ipa_url_ios16
+          fi
+          IPA_URL="$(jq -r --arg key "$key" '.inputs[$key] // ""' "$GITHUB_EVENT_PATH")"
+          if [[ -z "$IPA_URL" ]]; then
+            echo "::error::No IPA URL given for $TARGET"
+            exit 1
+          fi
+          echo "::add-mask::$IPA_URL"
           if [[ "$IPA_URL" == "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/"* ]]; then
             curl --fail --location \
               --header "Accept: application/octet-stream" \
@@ -78,11 +69,14 @@ jobs:
           fi
           file_type=$(file --mime-type -b YouTubeMusic.ipa)
           if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
+            echo "::error::Download is not an IPA (got $file_type)"
             exit 1
           fi
 
       - name: Inject
         id: inject
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           mkdir deb-root
           dpkg-deb -x packages/*.deb deb-root
@@ -90,25 +84,63 @@ jobs:
           tweak_version="$(awk '/^Version:/ {print $2}' control)"
           music_version="$(python3 - <<'PY'
           import plistlib
+          import re
           import zipfile
 
           with zipfile.ZipFile('YouTubeMusic.ipa') as archive:
               info = next(name for name in archive.namelist()
-                          if name.startswith('Payload/') and name.endswith('.app/Info.plist'))
+                          if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', name))
               print(plistlib.loads(archive.read(info))['CFBundleShortVersionString'])
           PY
           )"
-          if [ "${{ matrix.target.label }}" = "ios16" ]; then
-            output="YTMACE_${tweak_version}_YouTubeMusic_iOS16_${music_version}.ipa"
-          else
-            output="YTMACE_${tweak_version}_YouTubeMusic_${music_version}.ipa"
+          suffix=""
+          if [[ "$TARGET" == "ios16" ]]; then
+            suffix="_iOS16"
           fi
-          bash Scripts/sideload-repack.sh YouTubeMusic.ipa deb-root/var/jb/Library/MobileSubstrate/DynamicLibraries/YTMACE.dylib "$output"
-          bash Tools/verify-artifacts.sh deb-root/var/jb/Library/MobileSubstrate/DynamicLibraries/YTMACE.dylib "$output"
+          output="YTMACE_${tweak_version}_YouTubeMusic${suffix}_${music_version}.ipa"
+          dylib=deb-root/var/jb/Library/MobileSubstrate/DynamicLibraries/YTMACE.dylib
+          bash Scripts/sideload-repack.sh YouTubeMusic.ipa "$dylib" "$output"
+          bash Tools/verify-artifacts.sh "$dylib" "$output"
           echo "ipa=$output" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: YTMACE-IPA-${{ matrix.target.label }}
+          name: YTMACE-IPA-${{ matrix.target }}
           path: ${{ steps.inject.outputs.ipa }}
           if-no-files-found: error
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: YTMACE-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM: itzzace/ytmace
+        run: |
+          version="$(awk '/^Version:/ {print $2}' control)"
+          tag="v$version"
+          if ! gh release view "$tag" --repo "$UPSTREAM" --json body --jq .body > notes.md; then
+            echo "::warning::Could not fetch upstream notes for $tag"
+            echo "Upstream release notes for $tag were not available." > notes.md
+          fi
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "YTMACE $tag" \
+              --notes-file notes.md
+          fi

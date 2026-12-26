@@ -337,10 +337,14 @@ static void YTMACEFeedbackSetHidden(UIView *self, SEL _cmd, BOOL hidden) {
 
 // Pages now run under the glass bar; pad their end so the last row can
 // scroll clear of it.
+double YTMACEStickyInsetAdded(void) {
+    return YTMACETabBarOwnGlass() ? 82.0 : 0.0;
+}
+
 static IMP OriginalStickyBottomInset;
 static double YTMACEStickyBottomInset(id self, SEL _cmd) {
     double inset = OriginalStickyBottomInset ? ((double (*)(id, SEL))OriginalStickyBottomInset)(self, _cmd) : 0.0;
-    return YTMACETabBarOwnGlass() ? inset + 82.0 : inset;
+    return inset + YTMACEStickyInsetAdded();
 }
 
 // Mini player as a floating glass capsule above the tab bar.

@@ -377,6 +377,9 @@ static BOOL YTMACEWatchBoolIvar(id view, const char *name) {
     return *((unsigned char *)(__bridge void *)view + ivar_getOffset(ivar)) != 0;
 }
 
+// What MusicInterfaceHooks.mm adds to additionalStickyBottomInset.
+extern double YTMACEStickyInsetAdded(void);
+
 static IMP YTMACEOrigMiniBottomOffset;
 static double YTMACEMiniBottomOffset(UIView *self, SEL _cmd) {
     double offset = ((double (*)(id, SEL))YTMACEOrigMiniBottomOffset)(self, _cmd);
@@ -394,11 +397,14 @@ static double YTMACEMiniBottomOffset(UIView *self, SEL _cmd) {
                        offset, bar, sticky, YTMACEWatchBoolIvar(self, "_enableFloatingMiniPlayer"));
         lastSticky = sticky;
     }
-    if (bar > 0.0 && fabs(sticky - bar) < 1.0) {
-        YTMACEMiniCorrected = YES;
-        return offset + sticky;
-    }
-    return offset;
+    // Our own padding always comes back in full: the bar's height varies by
+    // phone and Display Zoom, so it can't be matched against the padding.
+    double extra = bar > 0.0 ? YTMACEStickyInsetAdded() : 0.0;
+    double rest = sticky - extra;
+    if (bar > 0.0 && fabs(rest - bar) < 1.0) extra += rest;
+    if (extra <= 0.0) return offset;
+    YTMACEMiniCorrected = YES;
+    return offset + extra;
 }
 
 static IMP YTMACEOrigWatchMinimizedFrame;

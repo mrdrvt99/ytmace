@@ -423,6 +423,14 @@ static BOOL YTMACEViewIsInPlayer(UIView *view) {
 // playlist.
 static IMP OriginalRouteCommand;
 static BOOL YTMACERouteCommand(id self, SEL _cmd, id command, id entry, id view, id sender, id block) {
+    if (YTMACEDebugLogsEnabled()) {
+        NSString *all = [command description] ?: @"";
+        UIView *from = [view isKindOfClass:UIView.class] ? view : ([sender isKindOfClass:UIView.class] ? sender : nil);
+        YTMACEDebugLog(@"musicdl", @"command downloads=%d player=%d view=%@ label=%@ sender=%@ length=%lu %@",
+                       YTMACEDownloadsEnabled(), YTMACEViewIsInPlayer(from), NSStringFromClass([view class]),
+                       from.accessibilityLabel ?: @"-", NSStringFromClass([sender class]), (unsigned long)all.length,
+                       [all substringToIndex:MIN(all.length, (NSUInteger)2500)]);
+    }
     if (YTMACEDownloadsEnabled()) {
         NSString *text = [command description] ?: @"";
         // The Download upsell carries params "igkCCA4=" (its reason code);

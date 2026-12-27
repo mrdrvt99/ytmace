@@ -1406,3 +1406,9 @@
 "Individual" = "Individuais";
 "Everything" = "Tudo";
 "Settings Only" = "Somente ajustes";
+"Audio Quality" = "Qualidade do áudio";
+"Lower quality makes smaller files." = "Qualidade menor gera arquivos menores.";
+"Medium" = "Média";
+"Low" = "Baixa";
+"Some songs didn't load. Try again to get them all." = "Algumas músicas não carregaram. Tente de novo para obter todas.";
+"Some videos didn't load. Try again to get them all." = "Alguns vídeos não carregaram. Tente de novo para obter todos.";

@@ -3,6 +3,7 @@
 #import "../../Runtime/Preferences.h"
 #import "../../Runtime/Localization.h"
 #import "../Downloads/DownloadLog.h"
+#import "../Downloads/DownloadProgressView.h"
 #import "../Playback/YouTubeVolume.h"
 #import "../../UI/Notice.h"
 
@@ -272,6 +273,7 @@ static void YTMACETabsLayout(UIView *self, SEL _cmd) {
 static IMP OriginalWatchLayout;
 static void YTMACEWatchLayout(UIView *self, SEL _cmd) {
     if (OriginalWatchLayout != NULL) ((void (*)(id, SEL))OriginalWatchLayout)(self, _cmd);
+    [YTMACEDownloadProgressView.sharedView playerDidLayout:self];
     UIView *bar = objc_getAssociatedObject(self, YTMACEVolumeBarAssociation);
     if (!YTMACEFeatureEnabled(YTMACEVolumeBarKey)) {
         bar.hidden = YES;

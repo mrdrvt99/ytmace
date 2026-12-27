@@ -293,6 +293,15 @@ static bool YTMACERewriteButtons(std::string &holder, NSArray *order, NSMutableA
     for (size_t i = 0; i < buttons.size(); i++) {
         NSString *name = YTMACEMusicButtonName(buttons[i].bytes);
         [seen addObject:name ?: @"?"];
+        if ([name isEqualToString:@"Download"] && YTMACEDebugLogsEnabled()) {
+            // Readable parts of the button, to see which command it carries.
+            std::string text;
+            for (char c : buttons[i].bytes) {
+                if (c >= 32 && c < 127) text.push_back(c);
+                else if (!text.empty() && text.back() != '|') text.push_back('|');
+            }
+            YTMACEDebugLog(@"actionbar", @"download button %s", text.substr(0, 1500).c_str());
+        }
         if ([name isEqualToString:@"Like"]) YTMACEApplyDislikes(buttons[i]);
         if (YTMACEHidden(name)) continue;
         NSUInteger index = name != nil ? [order indexOfObject:name] : NSNotFound;

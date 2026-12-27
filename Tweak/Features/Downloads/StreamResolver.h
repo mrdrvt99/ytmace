@@ -25,6 +25,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<YTMACEStreamOption *> *)optionsFromPlayerResponse:(id)playerResponse;
 + (NSArray<YTMACEStreamOption *> *)videoOptionsFromPlayerResponse:(id)playerResponse;
 + (NSArray<YTMACEStreamOption *> *)audioOptionsFromPlayerResponse:(id)playerResponse;
+// Every bitrate of every language, best first within a language.
++ (NSArray<YTMACEStreamOption *> *)allAudioOptionsFromPlayerResponse:(id)playerResponse;
+// The one the Audio Quality setting asks for; nil when it's set to Ask.
++ (nullable YTMACEStreamOption *)audioForQualitySettingInOptions:(NSArray<YTMACEStreamOption *> *)options;
 + (nullable YTMACEStreamOption *)bestVideoFromPlayerResponse:(id)playerResponse;
 + (nullable YTMACEStreamOption *)bestPiPVideoFromPlayerResponse:(id)playerResponse;
 + (nullable YTMACEStreamOption *)bestAudioFromPlayerResponse:(id)playerResponse;

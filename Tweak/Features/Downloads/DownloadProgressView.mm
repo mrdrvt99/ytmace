@@ -6,6 +6,7 @@
 
 #import <UIKit/UIKit.h>
 #import <math.h>
+#import <objc/message.h>
 
 @interface YTMACEDownloadProgressItem : NSObject
 @property(nonatomic, copy) NSString *identifier;
@@ -38,6 +39,7 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
 
 @interface YTMACEDownloadProgressView () <UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIView *card;
+@property(nonatomic, strong) UIView *dimView;
 @property(nonatomic, strong) UIImageView *thumbnailView;
 @property(nonatomic, strong) UILabel *titleLabel;
 @property(nonatomic, strong) UILabel *statusLabel;
@@ -54,13 +56,27 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
 @property(nonatomic, strong) NSTimer *positionTimer;
 @property(nonatomic, assign) BOOL userHidden;
 @property(nonatomic, assign) BOOL dragging;
+@property(nonatomic, weak) UIView *watchView;
+@property(nonatomic, assign) BOOL overPlayer;
 @end
+
+static const CGFloat YTMACEDownloadCardHeight = 64.0;
+
+static BOOL YTMACEWatchViewExpanded(UIView *view) {
+    if (view.window == nil || ![view respondsToSelector:@selector(isExpanded)]) return NO;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(view, @selector(isExpanded));
+}
 
 @implementation YTMACEDownloadProgressView
 
 - (void)applyTheme {
-    UITraitCollection *traits = self.keyWindow.traitCollection ?:
-        UIScreen.mainScreen.traitCollection;
+    self.overPlayer = YTMACEWatchViewExpanded(self.watchView);
+    // The player is dark in both themes, so the card is too while it's there.
+    UITraitCollection *traits = self.overPlayer
+        ? [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]
+        : (self.keyWindow.traitCollection ?: UIScreen.mainScreen.traitCollection);
+    self.card.overrideUserInterfaceStyle = self.overPlayer ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+    self.dimView.alpha = self.overPlayer ? 1.0 : 0.0;
     BOOL oled = YTMACEOLEDActive(traits);
     BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
     self.card.backgroundColor = oled ? UIColor.blackColor :
@@ -121,6 +137,15 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
         initWithTarget:self action:@selector(cardPanned:)];
     pan.delegate = self;
     [self.card addGestureRecognizer:pan];
+
+    // Keeps the text readable on glass over bright artwork.
+    self.dimView = [[UIView alloc] initWithFrame:self.card.bounds];
+    self.dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.dimView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    self.dimView.layer.cornerRadius = self.card.layer.cornerRadius;
+    self.dimView.userInteractionEnabled = NO;
+    self.dimView.alpha = 0.0;
+    [self.card addSubview:self.dimView];
 
     self.thumbnailView = [UIImageView new];
     self.thumbnailView.contentMode = UIViewContentModeScaleAspectFill;
@@ -188,15 +213,59 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
     return nil;
 }
 
+static UIView *YTMACEPlayerHeaderIn(UIView *view, NSUInteger depth) {
+    if ([NSStringFromClass(view.class) isEqualToString:@"YTMPlayerHeaderView"]) return view;
+    if (depth == 0) return nil;
+    for (UIView *child in view.subviews) {
+        UIView *found = YTMACEPlayerHeaderIn(child, depth - 1);
+        if (found != nil) return found;
+    }
+    return nil;
+}
+
+- (void)playerDidLayout:(UIView *)watchView {
+    self.watchView = watchView;
+    if (self.card.superview == nil || self.dragging) return;
+    UIWindow *window = self.card.window;
+    if (window == nil || (YTMACEWatchViewExpanded(watchView) == self.overPlayer &&
+        fabs([self cardTopInWindow:window] - (self.card.center.y - CGRectGetHeight(self.card.bounds) * 0.5)) < 1.0)) return;
+    [UIView animateWithDuration:0.4 delay:0.0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0
+        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+        animations:^{ [self applyTheme]; } completion:nil];
+}
+
+- (CGFloat)cardTopInWindow:(UIWindow *)window {
+    CGFloat screen = CGRectGetHeight(window.bounds);
+    CGFloat usual = screen - window.safeAreaInsets.bottom - 52.0 - YTMACEDownloadCardHeight - 8.0;
+    UIView *watch = self.watchView;
+    if (watch.window != window) return usual;
+    if (YTMACEWatchViewExpanded(watch)) {
+        // Over the artwork, just under the player's top buttons.
+        UIView *header = YTMACEPlayerHeaderIn(watch, 6);
+        CGFloat top = window.safeAreaInsets.top + 52.0;
+        if (header.window == window)
+            top = MAX(window.safeAreaInsets.top, CGRectGetMaxY([header convertRect:header.bounds toView:window]));
+        return top < screen * 0.4 ? top + 8.0 : usual;
+    }
+    // Above the mini player when it's showing.
+    UIView *mini = [watch respondsToSelector:@selector(miniPlayerView)]
+        ? ((UIView *(*)(id, SEL))objc_msgSend)(watch, @selector(miniPlayerView)) : nil;
+    if (mini.window != window) return usual;
+    for (UIView *view = mini; view != nil; view = view.superview) if (view.hidden || view.alpha < 0.01) return usual;
+    CGFloat top = CGRectGetMinY([mini convertRect:mini.bounds toView:window]);
+    if (top < screen * 0.5 || top > screen - 20.0) return usual;
+    return MIN(usual, top - YTMACEDownloadCardHeight - 8.0);
+}
+
 - (void)layoutCard {
     UIWindow *window = [self keyWindow];
     if (window == nil || self.card.superview == nil) return;
+    self.overPlayer = YTMACEWatchViewExpanded(self.watchView);
     CGFloat width = MIN(CGRectGetWidth(window.bounds) - 24.0, 400.0);
-    CGFloat height = 64.0;
-    CGFloat bottom = window.safeAreaInsets.bottom + 52.0;
+    CGFloat height = YTMACEDownloadCardHeight;
     CGFloat x = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
         ? 12.0 : (CGRectGetWidth(window.bounds) - width) * 0.5;
-    CGRect target = CGRectMake(x, CGRectGetHeight(window.bounds) - bottom - height - 8.0, width, height);
+    CGRect target = CGRectMake(x, [self cardTopInWindow:window], width, height);
     self.card.bounds = CGRectMake(0.0, 0.0, width, height);
     self.card.center = CGPointMake(CGRectGetMidX(target), CGRectGetMidY(target));
     self.thumbnailView.frame = CGRectMake(8.0, 8.0, 85.0, 48.0);
@@ -221,13 +290,21 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
     self.positionTimer = nil;
     [UIView animateWithDuration:0.22 delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.card.alpha = 0.0;
-        self.card.transform = CGAffineTransformMakeTranslation(0.0, 40.0);
+        self.card.transform = CGAffineTransformMakeTranslation(0.0, self.overPlayer ? -40.0 : 40.0);
     } completion:^(BOOL finished) {
         (void)finished;
         if (self.card.alpha > 0.01) return;
         [self.card removeFromSuperview];
         self.card.transform = CGAffineTransformIdentity;
     }];
+}
+
+- (void)setPlaylistRunning:(BOOL)running {
+    if (_playlistRunning == running) return;
+    _playlistRunning = running;
+    if (running) return;
+    self.userHidden = NO;
+    if (self.items.count != 0) [self renderItem:self.items[self.visibleIdentifier] ?: self.items[self.activeIdentifiers.firstObject]];
 }
 
 - (void)setSuppressed:(BOOL)suppressed {
@@ -241,16 +318,18 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
 }
 
 - (void)cardPanned:(UIPanGestureRecognizer *)pan {
-    CGFloat dy = [pan translationInView:self.card.superview].y;
+    // Swiped toward the nearest edge: up over the player, down otherwise.
+    CGFloat direction = self.overPlayer ? -1.0 : 1.0;
+    CGFloat dy = [pan translationInView:self.card.superview].y * direction;
     if (pan.state == UIGestureRecognizerStateBegan) self.dragging = YES;
     if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
-        self.card.transform = CGAffineTransformMakeTranslation(0.0, MAX(0.0, dy));
+        self.card.transform = CGAffineTransformMakeTranslation(0.0, MAX(0.0, dy) * direction);
         self.card.alpha = 1.0 - MIN(0.6, MAX(0.0, dy) / 120.0);
         return;
     }
     if (pan.state != UIGestureRecognizerStateEnded && pan.state != UIGestureRecognizerStateCancelled) return;
     self.dragging = NO;
-    if (dy > 40.0 || [pan velocityInView:self.card.superview].y > 500.0) {
+    if (dy > 40.0 || [pan velocityInView:self.card.superview].y * direction > 500.0) {
         self.userHidden = YES;
         YTMACEDownloadLog(@"progress", @"card hidden by swipe active=%lu", (unsigned long)self.items.count);
         [self hideCardAnimated];
@@ -280,7 +359,7 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
             [weakSelf layoutCard];
         }];
     if (self.card.alpha < 1.0 && !self.dragging) {
-        self.card.transform = CGAffineTransformMakeTranslation(0.0, 18.0);
+        self.card.transform = CGAffineTransformMakeTranslation(0.0, self.overPlayer ? -18.0 : 18.0);
         [UIView animateWithDuration:0.32 delay:0.0
             usingSpringWithDamping:0.82 initialSpringVelocity:0.2
             options:UIViewAnimationOptionBeginFromCurrentState animations:^{
@@ -415,12 +494,12 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
         return;
     }
     self.visibleIdentifier = nil;
-    self.userHidden = NO;
+    if (!self.playlistRunning) self.userHidden = NO;
     [self.positionTimer invalidate];
     self.positionTimer = nil;
     [UIView animateWithDuration:0.22 animations:^{
         self.card.alpha = 0.0;
-        self.card.transform = CGAffineTransformMakeTranslation(0.0, 14.0);
+        self.card.transform = CGAffineTransformMakeTranslation(0.0, self.overPlayer ? -14.0 : 14.0);
     } completion:^(BOOL finished) {
         (void)finished;
         if (self.items.count != 0) return;
@@ -438,6 +517,11 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
     } else if (self.cancelHandler != nil) {
         self.cancelHandler(identifier);
     }
+}
+
+- (void)dismissFailedJob:(NSString *)identifier {
+    YTMACEDownloadProgressItem *item = identifier.length != 0 ? self.items[identifier] : nil;
+    if (item.failed) [self removeItem:identifier];
 }
 
 - (void)retryJob:(NSString *)identifier {
@@ -480,7 +564,7 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
 }
 
 - (void)cancelPendingDismiss {
-    if (self.suppressed || self.dragging) return;
+    if (self.suppressed || self.userHidden || self.dragging) return;
     [self.card.layer removeAllAnimations];
     self.card.alpha = 1.0;
     self.card.transform = CGAffineTransformIdentity;
@@ -499,7 +583,7 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
         [self.activeIdentifiers removeObject:identifier];
         [self.activeIdentifiers addObject:identifier];
         self.visibleIdentifier = identifier;
-        self.userHidden = NO;
+        if (!self.playlistRunning) self.userHidden = NO;
         [self cancelPendingDismiss];
         [self renderItem:item];
         [self layoutCard];
@@ -547,7 +631,7 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
         if (item.failed) {
             YTMACEDownloadLog(identifier, @"kept failed job on card detail=%@", item.detail ?: @"");
             self.visibleIdentifier = identifier;
-            self.userHidden = NO;
+            if (!self.playlistRunning) self.userHidden = NO;
             [self renderItem:item];
             [self postChange];
             return;
@@ -564,7 +648,7 @@ NSNotificationName const YTMACEDownloadJobsDidChangeNotification = @"YTMACEDownl
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (![gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) return YES;
     CGPoint velocity = [(UIPanGestureRecognizer *)gestureRecognizer velocityInView:self.card];
-    return velocity.y > fabs(velocity.x);
+    return velocity.y * (self.overPlayer ? -1.0 : 1.0) > fabs(velocity.x);
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer

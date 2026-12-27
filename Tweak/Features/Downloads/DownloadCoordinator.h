@@ -27,6 +27,11 @@ FOUNDATION_EXPORT void YTMACEPresentVideoListDownloadMenu(
 - (void)showDownloadMenuForResponse:(id)response
                         sourceView:(nullable UIView *)sourceView;
 - (NSUInteger)activeJobCount;
+// The job the last enqueueDownloadForResponse: started, nil if none did.
+@property(nonatomic, copy, readonly, nullable) NSString *lastEnqueuedIdentifier;
+// Whether that job's file was saved, and whether the user cancelled it.
+- (BOOL)jobWasSaved:(nullable NSString *)identifier;
+- (BOOL)jobWasCancelled:(nullable NSString *)identifier;
 - (BOOL)enqueueDownloadForResponse:(id)response
                            quality:(NSInteger)quality
                          audioOnly:(BOOL)audioOnly

@@ -291,7 +291,67 @@ static YTMACEStreamOption *YTMACEOptionFromFormat(id format, BOOL adaptive) {
         }];
 }
 
+// Audio Quality setting: 0 ask (best where nothing can ask, like playlists),
+// -1 best, 1 medium (128 kbps), 2 low (48 kbps).
+static BOOL YTMACEAudioIsStableVolume(YTMACEStreamOption *option) {
+    if (option.xtags.length == 0) return NO;
+    NSString *padded = [[option.xtags stringByReplacingOccurrencesOfString:@"-" withString:@"+"]
+        stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+    while (padded.length % 4 != 0) padded = [padded stringByAppendingString:@"="];
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:padded options:0];
+    NSString *text = data == nil ? nil : [[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding];
+    return [text containsString:@"drc"];
+}
+
+static BOOL YTMACEAudioFitsBetter(YTMACEStreamOption *option, YTMACEStreamOption *current, NSInteger quality) {
+    if (option.isDefaultAudio != current.isDefaultAudio) return option.isDefaultAudio;
+    const BOOL stable = YTMACEAudioIsStableVolume(option), currentStable = YTMACEAudioIsStableVolume(current);
+    if (stable != currentStable) return !stable;
+    if (quality <= 0) return option.bitrate > current.bitrate;
+    // The best one under the limit, or the smallest when none is under it.
+    const NSInteger limit = quality == 1 ? 192000 : 96000;
+    const BOOL fits = option.bitrate <= limit, currentFits = current.bitrate <= limit;
+    if (fits != currentFits) return fits;
+    return fits ? option.bitrate > current.bitrate : option.bitrate < current.bitrate;
+}
+
++ (NSArray<YTMACEStreamOption *> *)allAudioOptionsFromPlayerResponse:(id)playerResponse {
+    NSMutableDictionary<NSString *, YTMACEStreamOption *> *byFormat = [NSMutableDictionary dictionary];
+    for (YTMACEStreamOption *option in [self optionsFromPlayerResponse:playerResponse]) {
+        if (![option.mimeType hasPrefix:@"audio/mp4"]) continue;
+        // Stable volume repeats every format; keep the normal one.
+        NSString *key = [NSString stringWithFormat:@"%@|%ld", option.languageLabel ?: @"", (long)option.itag];
+        YTMACEStreamOption *current = byFormat[key];
+        if (current == nil || (YTMACEAudioIsStableVolume(current) && !YTMACEAudioIsStableVolume(option))) {
+            byFormat[key] = option;
+        }
+    }
+    return [byFormat.allValues sortedArrayUsingComparator:
+        ^NSComparisonResult(YTMACEStreamOption *left, YTMACEStreamOption *right) {
+            if (left.isDefaultAudio != right.isDefaultAudio) {
+                return left.isDefaultAudio ? NSOrderedAscending : NSOrderedDescending;
+            }
+            NSComparisonResult language = [left.languageLabel localizedCaseInsensitiveCompare:right.languageLabel];
+            if (language != NSOrderedSame || left.bitrate == right.bitrate) return language;
+            return left.bitrate > right.bitrate ? NSOrderedAscending : NSOrderedDescending;
+        }];
+}
+
++ (YTMACEStreamOption *)audioForQualitySettingInOptions:(NSArray<YTMACEStreamOption *> *)options {
+    const NSInteger quality = [NSUserDefaults.standardUserDefaults
+        integerForKey:@"YTMACE.Preference.Downloads.AudioQuality"];
+    if (quality == 0) return nil;
+    YTMACEStreamOption *best = nil;
+    for (YTMACEStreamOption *option in options) {
+        if (![option.mimeType hasPrefix:@"audio/mp4"]) continue;
+        if (best == nil || YTMACEAudioFitsBetter(option, best, quality)) best = option;
+    }
+    return best;
+}
+
 + (NSArray<YTMACEStreamOption *> *)audioOptionsFromPlayerResponse:(id)playerResponse {
+    const NSInteger quality = [NSUserDefaults.standardUserDefaults
+        integerForKey:@"YTMACE.Preference.Downloads.AudioQuality"];
     NSArray *options = [self optionsFromPlayerResponse:playerResponse];
     NSMutableDictionary<NSString *, YTMACEStreamOption *> *byLanguage =
         [NSMutableDictionary dictionary];
@@ -302,7 +362,7 @@ static YTMACEStreamOption *YTMACEOptionFromFormat(id format, BOOL adaptive) {
         NSString *key = option.languageLabel.length != 0
             ? option.languageLabel : YTMACELocalized(@"Original audio");
         YTMACEStreamOption *current = byLanguage[key];
-        if (current == nil || option.isDefaultAudio || option.bitrate > current.bitrate) {
+        if (current == nil || YTMACEAudioFitsBetter(option, current, quality)) {
             byLanguage[key] = option;
         }
     }

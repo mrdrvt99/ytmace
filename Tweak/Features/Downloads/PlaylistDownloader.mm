@@ -8,6 +8,7 @@
 #import "DownloadCoordinator.h"
 #import "DownloadPlaylists.h"
 #import "DownloadLog.h"
+#import "DownloadProgressView.h"
 #import "SABRDownloader.h"
 
 #import <UIKit/UIKit.h>
@@ -314,58 +315,103 @@ static void YTMACEWaitForIdleDownloads(NSUInteger attempt,
         });
 }
 
-static void YTMACERunPlaylistQueue(NSArray<NSDictionary *> *queue,
-                                   NSUInteger index,
-                                   NSInteger quality,
-                                   BOOL audioOnly,
-                                   BOOL savesToPhotos,
-                                   BOOL sharesFile,
-                                   NSUInteger started,
-                                   NSUInteger failed) {
-    if (index >= queue.count) {
-        YTMACEDownloadLog(@"playlist", @"queue finished started=%lu failed=%lu",
-            (unsigned long)started, (unsigned long)failed);
-        NSString *message = failed == 0
-            ? [NSString stringWithFormat:
-                YTMACELocalized(YTMACEPlaylistIsMusicApp() ? @"Downloaded %lu songs" : @"Downloaded %lu videos"), (unsigned long)started]
-            : [NSString stringWithFormat:
-                YTMACELocalized(YTMACEPlaylistIsMusicApp() ? @"Downloaded %lu songs, %lu unavailable" : @"Downloaded %lu videos, %lu unavailable"),
-                (unsigned long)started, (unsigned long)failed];
-        if (started == 0 && failed != 0) {
-            YTMACEDiscardRestoredRequest();
-            message = YTMACELocalized(
-                @"Play any video once to refresh downloads, then try again.");
+extern void YTMACEForgetPlayerResponse(NSString *videoID);
+
+// One playlist download. Songs that fail go round again after the rest, since
+// most failures are a dropped connection or the app being suspended.
+@interface YTMACEPlaylistRun : NSObject
+@property(nonatomic, copy) NSArray<NSDictionary *> *queue;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *failed;
+@property(nonatomic, assign) NSInteger quality;
+@property(nonatomic, assign) BOOL audioOnly;
+@property(nonatomic, assign) BOOL savesToPhotos;
+@property(nonatomic, assign) BOOL sharesFile;
+@property(nonatomic, assign) NSUInteger round;
+@property(nonatomic, assign) NSUInteger saved;
+@property(nonatomic, assign) NSUInteger unavailable;
+@end
+@implementation YTMACEPlaylistRun
+@end
+
+static const NSUInteger YTMACEPlaylistRetryRounds = 2;
+
+static void YTMACEFinishPlaylistRun(YTMACEPlaylistRun *run) {
+    const NSUInteger failed = run.unavailable + run.failed.count;
+    YTMACEDownloadLog(@"playlist", @"queue finished saved=%lu unavailable=%lu failed=%lu rounds=%lu",
+        (unsigned long)run.saved, (unsigned long)run.unavailable,
+        (unsigned long)run.failed.count, (unsigned long)run.round + 1);
+    NSString *message = failed == 0
+        ? [NSString stringWithFormat:
+            YTMACELocalized(YTMACEPlaylistIsMusicApp() ? @"Downloaded %lu songs" : @"Downloaded %lu videos"), (unsigned long)run.saved]
+        : [NSString stringWithFormat:
+            YTMACELocalized(YTMACEPlaylistIsMusicApp() ? @"Downloaded %lu songs, %lu unavailable" : @"Downloaded %lu videos, %lu unavailable"),
+            (unsigned long)run.saved, (unsigned long)failed];
+    if (run.saved == 0 && failed != 0) {
+        YTMACEDiscardRestoredRequest();
+        message = YTMACELocalized(
+            @"Play any video once to refresh downloads, then try again.");
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        YTMACEDownloadProgressView.sharedView.playlistRunning = NO;
+        YTMACEShowNotice(message);
+        [YTMACEDownloadCoordinator.sharedCoordinator
+            flushBatchSharingFromView:nil];
+        [YTMACEDownloadCoordinator.sharedCoordinator endBatchCaptions];
+    });
+}
+
+static void YTMACERunPlaylistItem(YTMACEPlaylistRun *run, NSUInteger index) {
+    if (index >= run.queue.count) {
+        if (run.failed.count == 0 || run.round >= YTMACEPlaylistRetryRounds) {
+            YTMACEFinishPlaylistRun(run);
+            return;
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            YTMACEShowNotice(message);
-            [YTMACEDownloadCoordinator.sharedCoordinator
-                flushBatchSharingFromView:nil];
-        });
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [YTMACEDownloadCoordinator.sharedCoordinator endBatchCaptions];
-        });
+        run.round += 1;
+        run.queue = run.failed;
+        run.failed = [NSMutableArray array];
+        YTMACEDownloadLog(@"playlist", @"retry round %lu songs=%lu",
+            (unsigned long)run.round, (unsigned long)run.queue.count);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ YTMACERunPlaylistItem(run, 0); });
         return;
     }
-    NSDictionary *item = queue[index];
+    NSDictionary *item = run.queue[index];
     NSString *videoID = item[@"videoId"];
+    if (run.round > 0) {
+        YTMACEForgetPlayerResponse(videoID);
+        [YTMACEDownloadProgressView.sharedView dismissFailedJob:item[@"failedJob"]];
+    }
     YTMACEResolvePlayerResponse(videoID, ^(id playerResponse, NSError *error) {
-        BOOL queued = NO;
-        if (playerResponse != nil) {
-            [YTMACEStreamResolver setFallbackTitle:item[@"title"] author:item[@"author"] forResponse:playerResponse];
-            queued = [YTMACEDownloadCoordinator.sharedCoordinator
-                enqueueDownloadForResponse:playerResponse
-                                   quality:quality
-                                 audioOnly:audioOnly
-                             savesToPhotos:savesToPhotos
-                                sharesFile:sharesFile];
-        }
-        YTMACEDownloadLog(@"playlist", @"item %lu/%lu video=%@ queued=%d error=%@",
-            (unsigned long)(index + 1), (unsigned long)queue.count, videoID,
-            queued, error.localizedDescription ?: @"none");
-        YTMACEWaitForIdleDownloads(0, ^{
-            YTMACERunPlaylistQueue(queue, index + 1, quality, audioOnly,
-                savesToPhotos, sharesFile, started + (queued ? 1 : 0),
-                failed + (queued ? 0 : 1));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            YTMACEDownloadCoordinator *coordinator = YTMACEDownloadCoordinator.sharedCoordinator;
+            NSString *identifier = nil;
+            if (playerResponse != nil) {
+                [YTMACEStreamResolver setFallbackTitle:item[@"title"] author:item[@"author"] forResponse:playerResponse];
+                if ([coordinator enqueueDownloadForResponse:playerResponse
+                                                    quality:run.quality
+                                                  audioOnly:run.audioOnly
+                                              savesToPhotos:run.savesToPhotos
+                                                 sharesFile:run.sharesFile]) {
+                    identifier = coordinator.lastEnqueuedIdentifier;
+                }
+            }
+            YTMACEDownloadLog(@"playlist", @"item %lu/%lu video=%@ queued=%d error=%@",
+                (unsigned long)(index + 1), (unsigned long)run.queue.count, videoID,
+                identifier != nil, error.localizedDescription ?: @"none");
+            YTMACEWaitForIdleDownloads(0, ^{
+                if ([coordinator jobWasSaved:identifier]) {
+                    run.saved += 1;
+                } else if (identifier == nil && playerResponse != nil) {
+                    // YouTube answered, but the song has nothing to download.
+                    run.unavailable += 1;
+                } else if (![coordinator jobWasCancelled:identifier]) {
+                    YTMACEDownloadLog(@"playlist", @"item failed video=%@ round=%lu", videoID, (unsigned long)run.round);
+                    NSMutableDictionary *again = [item mutableCopy];
+                    again[@"failedJob"] = identifier;
+                    [run.failed addObject:again];
+                }
+                YTMACERunPlaylistItem(run, index + 1);
+            });
         });
     });
 }
@@ -432,8 +478,15 @@ static void YTMACEStartPlaylistDownload(NSArray<NSDictionary *> *items,
             }
             [YTMACEDownloadCoordinator.sharedCoordinator beginBatchCaptions];
             YTMACEWaitForIdleDownloads(0, ^{
-                YTMACERunPlaylistQueue(queue, 0, quality, audioOnly,
-                                       savesToPhotos, sharesFile, 0, 0);
+                YTMACEPlaylistRun *run = [YTMACEPlaylistRun new];
+                YTMACEDownloadProgressView.sharedView.playlistRunning = YES;
+                run.queue = queue;
+                run.failed = [NSMutableArray array];
+                run.quality = quality;
+                run.audioOnly = audioOnly;
+                run.savesToPhotos = savesToPhotos;
+                run.sharesFile = sharesFile;
+                YTMACERunPlaylistItem(run, 0);
             });
         }];
 }
@@ -508,6 +561,18 @@ static void YTMACEAddPlaylistToken(NSMutableArray<NSString *> *tokens, id token,
     else [tokens addObject:token];
 }
 
+static NSString *YTMACEVideoIDInThumbnail(NSDictionary *thumbnail) {
+    if (![thumbnail isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *image = thumbnail[@"musicThumbnailRenderer"][@"thumbnail"];
+    NSArray *sizes = [image isKindOfClass:NSDictionary.class] ? image[@"thumbnails"] : nil;
+    NSDictionary *first = [sizes isKindOfClass:NSArray.class] ? sizes.firstObject : nil;
+    NSString *link = [first isKindOfClass:NSDictionary.class] ? first[@"url"] : nil;
+    NSURL *url = [link isKindOfClass:NSString.class] ? [NSURL URLWithString:link] : nil;
+    NSArray<NSString *> *parts = url.pathComponents;
+    if (![url.host hasSuffix:@"ytimg.com"] || parts.count < 3 || ![parts[1] hasPrefix:@"vi"]) return nil;
+    return parts[2];
+}
+
 static void YTMACECollectPlaylistJSON(id node, NSMutableArray<NSDictionary *> *items, NSMutableSet<NSString *> *seen,
                                       NSMutableArray<NSString *> *tokens, BOOL inList, NSUInteger depth) {
     if (depth > 40) return;
@@ -575,6 +640,9 @@ static void YTMACECollectPlaylistJSON(id node, NSMutableArray<NSDictionary *> *i
     NSDictionary *twoColumn = node[@"musicTwoColumnItemRenderer"];
     if ([twoColumn isKindOfClass:NSDictionary.class]) {
         NSString *videoID = twoColumn[@"navigationEndpoint"][@"watchEndpoint"][@"videoId"];
+        // Podcast episodes and songs Music greys out don't open a song, but
+        // their thumbnail link still has the ID.
+        if (videoID == nil) videoID = YTMACEVideoIDInThumbnail(twoColumn[@"thumbnail"]);
         if ([videoID isKindOfClass:NSString.class] && videoID.length == 11 && ![seen containsObject:videoID]) {
             NSArray *runs = twoColumn[@"subtitle"][@"runs"];
             id first = [runs isKindOfClass:NSArray.class] && runs.count ? runs[0][@"text"] : nil;
@@ -712,6 +780,8 @@ static NSString *YTMACEPlaylistClientVersion(void) {
 }
 
 static NSString *YTMACELastFetchedPlaylistTitle;
+// A page of the last playlist never loaded, so its list is short.
+static BOOL YTMACELastPlaylistIncomplete;
 
 // Music album pages are titled "Album - Name" (the request asks for English).
 static NSString *YTMACEPlaylistTitleWithoutKind(NSString *title) {
@@ -786,21 +856,39 @@ static NSArray<NSDictionary *> *YTMACEFetchPlaylistPages(NSString *playlistID, N
         if (authHeader.length != 0) [request setValue:authHeader forHTTPHeaderField:@"Authorization"];
         if (authHeader.length != 0 && pageID.length != 0) [request setValue:pageID forHTTPHeaderField:@"X-Goog-PageId"];
         request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        __block NSData *data = nil;
-        __block NSInteger status = 0;
-        [[session dataTaskWithRequest:request
-            completionHandler:^(NSData *result, NSURLResponse *response, __unused NSError *error) {
-            data = result;
-            if ([response isKindOfClass:NSHTTPURLResponse.class]) status = ((NSHTTPURLResponse *)response).statusCode;
-            dispatch_semaphore_signal(done);
-        }] resume];
-        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
-        id json = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSData *data = nil;
+        NSInteger status = 0;
+        id json = nil;
+        // One bad page would drop every song after it, so give it 3 tries.
+        for (NSUInteger attempt = 0; attempt < 3; attempt++) {
+            if (attempt != 0) [NSThread sleepForTimeInterval:(double)attempt];
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            __block NSData *received = nil;
+            __block NSInteger code = 0;
+            [[session dataTaskWithRequest:request
+                completionHandler:^(NSData *result, NSURLResponse *response, __unused NSError *error) {
+                received = result;
+                if ([response isKindOfClass:NSHTTPURLResponse.class]) code = ((NSHTTPURLResponse *)response).statusCode;
+                dispatch_semaphore_signal(done);
+            }] resume];
+            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC))) == 0) {
+                data = received;
+                status = code;
+            } else {
+                data = nil;
+                status = 0;
+            }
+            json = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            if ([json isKindOfClass:NSDictionary.class] && status < 400) break;
+            if (status >= 400 && status < 500 && status != 429) break;
+            YTMACEDownloadLog(@"playlist", @"page %lu try %lu failed status=%ld", (unsigned long)page,
+                              (unsigned long)attempt + 1, (long)status);
+        }
         if (![json isKindOfClass:NSDictionary.class] || status >= 400) {
             YTMACEDownloadLog(@"playlist", @"page %lu failed status=%ld bytes=%lu auth=%d body=%@", (unsigned long)page,
                               (long)status, (unsigned long)data.length, authHeader.length != 0,
                               data.length < 2000 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"-");
+            YTMACELastPlaylistIncomplete = items.count != 0;
             break;
         }
         if (page == 0) {
@@ -846,6 +934,7 @@ static NSArray<NSDictionary *> *YTMACEFetchPlaylistPages(NSString *playlistID, N
 }
 
 static void YTMACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSArray<NSDictionary *> *items)) {
+    YTMACELastPlaylistIncomplete = NO;
     YTMACELastFetchedPlaylistTitle = nil;
     if (playlistID.length == 0) {
         completion(nil);
@@ -867,7 +956,14 @@ static void YTMACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSA
         }
         YTMACEDownloadLog(@"playlist", @"fetched %lu items in %lu pages for %@", (unsigned long)items.count,
                           (unsigned long)pages, playlistID);
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(items.count != 0 ? items : nil); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(items.count != 0 ? items : nil);
+            if (YTMACELastPlaylistIncomplete) {
+                YTMACEShowNotice(YTMACELocalized(YTMACEPlaylistIsMusicApp()
+                    ? @"Some songs didn't load. Try again to get them all."
+                    : @"Some videos didn't load. Try again to get them all."));
+            }
+        });
     });
 }
 

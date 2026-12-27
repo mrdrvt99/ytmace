@@ -1405,3 +1405,9 @@
 "Individual" = "Окремо";
 "Everything" = "Усе";
 "Settings Only" = "Лише налаштування";
+"Audio Quality" = "Якість звуку";
+"Lower quality makes smaller files." = "Що нижча якість, то менші файли.";
+"Medium" = "Середня";
+"Low" = "Низька";
+"Some songs didn't load. Try again to get them all." = "Деякі пісні не завантажилися. Спробуйте ще раз, щоб отримати всі.";
+"Some videos didn't load. Try again to get them all." = "Деякі відео не завантажилися. Спробуйте ще раз, щоб отримати всі.";

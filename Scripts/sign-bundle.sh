@@ -38,7 +38,10 @@ trap 'rm -f "$ENTITLEMENTS"' EXIT
 "$LDID" -e "$MAIN" >"$ENTITLEMENTS" 2>/dev/null || true
 
 while IFS= read -r binary; do
-  if [[ "$binary" != "$MAIN" ]]; then
+  if [[ "$binary" == */Watch/* ]]; then
+    # ldid crashes on arm64_32, the older watches' slice.
+    codesign -f -s - "$binary" 2>/dev/null
+  elif [[ "$binary" != "$MAIN" ]]; then
     "$LDID" -S "$binary"
   fi
 done < <(python3 "$ROOT/Tools/list_macho.py" "$APP")

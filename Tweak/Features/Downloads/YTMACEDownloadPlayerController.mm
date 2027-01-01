@@ -143,6 +143,7 @@ static NSArray<YTMACESubtitleCue *> *YTMACEReadSubtitles(NSURL *mediaURL) {
 @property(nonatomic, copy, readwrite, nullable) NSDictionary<NSString *, id> *promptedSegment;
 @property(nonatomic, strong) NSMutableSet<NSNumber *> *handledSegments;
 @property(nonatomic, strong, nullable) NSArray *remoteTargets;
+@property(nonatomic, assign) CFTimeInterval playStarted;
 @end
 
 @implementation YTMACEDownloadPlaybackSession
@@ -508,12 +509,39 @@ static void YTMACEStoreCompleted(NSURL *URL, NSTimeInterval duration,
     YTMACEDownloadLog(@"library", @"remote commands attached");
 }
 
+// The app's own player is playing. If the user started it, it gets the lock
+// screen controls; if it started by itself in the background, it's stopped.
+- (void)appPlayerIsPlaying {
+    if (self.remoteTargets == nil) return;
+    BOOL playing = self.player.rate != 0.0f;
+    if (playing && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+        YTMACEDownloadLog(@"library", @"stopped the app's player, a download is playing");
+        YTMACEPauseYouTubePlayer();
+        return;
+    }
+    if (playing) [self pause];
+    [self releaseRemoteCommandsKeepingInfo:YES];
+}
+
+- (BOOL)hasControls {
+    return self.remoteTargets != nil && self.currentURL != nil;
+}
+
+- (void)handOverControls {
+    if (self.player.rate != 0.0f) [self pause];
+    [self releaseRemoteCommandsKeepingInfo:YES];
+}
+
 - (void)releaseRemoteCommands {
+    [self releaseRemoteCommandsKeepingInfo:NO];
+}
+
+- (void)releaseRemoteCommandsKeepingInfo:(BOOL)keepInfo {
     if (self.remoteTargets == nil) return;
     for (NSArray *pair in self.remoteTargets) [(MPRemoteCommand *)pair[0] removeTarget:pair[1]];
     self.remoteTargets = nil;
     YTMACESetDownloadRemoteActive(NO);
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = nil;
+    if (!keepInfo) MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = nil;
     YTMACEDownloadLog(@"library", @"remote commands released");
 }
 
@@ -690,6 +718,7 @@ static void YTMACEStoreCompleted(NSURL *URL, NSTimeInterval duration,
 }
 
 - (void)play {
+    self.playStarted = CACurrentMediaTime();
     YTMACEPauseYouTubePlayer();
     [self configureAudioSession];
     [self configureRemoteCommands];
@@ -3095,3 +3124,20 @@ static BOOL YTMACECanForceOrientation(void) {
 }
 
 @end
+
+void YTMACENoteAppPlayerTime(double time) {
+    YTMACEDownloadPlaybackSession *session = YTMACEDownloadPlaybackSession.existingSession;
+    if (session.remoteTargets == nil) return;
+    static double last;
+    static NSUInteger ticks;
+    double step = time - last;
+    last = time;
+    // Pausing it takes a moment, so skip what it still reports right after.
+    if (step <= 0.0 || step > 3.0 || CACurrentMediaTime() - session.playStarted < 1.5) {
+        ticks = 0;
+        return;
+    }
+    if (++ticks < 3) return;
+    ticks = 0;
+    dispatch_async(dispatch_get_main_queue(), ^{ [session appPlayerIsPlaying]; });
+}

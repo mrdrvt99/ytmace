@@ -35,6 +35,7 @@ static void YTMACEInstallModules(void) {
     YTMACE_MODULE(YTMACEInstallPlaybackFixHooks);
     YTMACE_MODULE(YTMACEInstallDownloadHooks);
     YTMACE_MODULE(YTMACEInstallMusicDownloadHooks);
+    YTMACE_MODULE(YTMACEInstallMusicWatchHooks);
     YTMACE_MODULE(YTMACEInstallLinkCleaningHooks);
     YTMACE_MODULE(YTMACESABRRestoreSeed);
     YTMACE_MODULE(YTMACERestorePlayerRequest);

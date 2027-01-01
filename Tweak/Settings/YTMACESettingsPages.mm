@@ -2678,6 +2678,8 @@ static NSDictionary *YTMACEMusicPremiumDefinition(void) {
                                @"YTMACE.Preference.Ads.PremiumPromosHidden"),
             YTMACEToggleDetail(@"Audio and Video Switch", @"Switch between song and video without Premium.",
                                @"YTMACE.Preference.Music.AVSwitch"),
+            YTMACEToggleDetail(@"Apple Watch App", @"Use the Watch app without Premium. Music plays from your phone.",
+                               @"YTMACE.Preference.Music.WatchApp"),
             YTMACEPickerDetail(@"Playback Fix",
                 @"Try this if songs won't load or keep buffering. Restart YouTube Music after changing.",
                 @"YTMACE.Preference.Playback.FixMode",

@@ -52,6 +52,7 @@ static void YTMACERefreshPlaybackTimePreferenceState(void) {
 }
 
 static void YTMACEPublishPlaybackTime(id receiver, double time) {
+    YTMACENoteAppPlayerTime(time);
     if (!YTMACEPlaybackTimeNotificationsNeeded) return;
     [NSNotificationCenter.defaultCenter
         postNotificationName:@"YTMACEPlaybackTimeDidChange"

@@ -3641,6 +3641,18 @@ static BOOL YTMACEPivotBarPointInside(UIView *receiver, SEL selector, CGPoint po
     return playerBar != nil && CGRectContainsPoint(playerBar.frame, point);
 }
 
+extern void YTMACERefreshGlass(UIVisualEffectView *glass);
+
+BOOL YTMACEBarHasGlass(UIView *bar) {
+    UIView *glass = objc_getAssociatedObject(bar, YTMACEPivotBarGlassAssociation);
+    return glass != nil && glass.superview != nil && !glass.hidden;
+}
+
+void YTMACERefreshBarGlass(void) {
+    UIView *bar = YTMACEMinimizeBar;
+    if (bar != nil) YTMACERefreshGlass(objc_getAssociatedObject(bar, YTMACEPivotBarGlassAssociation));
+}
+
 // Any animation left on the bar or its tabs (four levels down) is removed,
 // except the glass lens's own; which one gets stuck depends on the tab setup.
 // Returns what was removed.
@@ -3664,6 +3676,8 @@ static NSString *YTMACEClearStuckBarAnimations(UIView *bar) {
 }
 
 static UIView *YTMACEPivotBarHitTest(UIView *receiver, SEL selector, CGPoint point, UIEvent *event) {
+    // Faded out under the open player (see YTMACEBarSetAlpha).
+    if (receiver.alpha < 0.02) return nil;
     if (YTMACEBarMinimized(receiver)) {
         UIView *glass = objc_getAssociatedObject(receiver, YTMACEPivotBarGlassAssociation);
         return glass != nil && CGRectContainsPoint(CGRectInset(glass.frame, -6.0, -6.0), point) ? receiver : nil;

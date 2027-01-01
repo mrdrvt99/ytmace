@@ -52,6 +52,10 @@ extern NSNotificationName const YTMACELibraryFullPlayerWillHideNotification;
 - (void)stop;
 - (void)skipSegment:(NSDictionary<NSString *, id> *)segment;
 - (void)seekToTime:(NSTimeInterval)seconds;
+// Whether the lock screen buttons control this player, not the app's own.
+@property(nonatomic, readonly) BOOL hasControls;
+// Pauses and gives the buttons back to the app's own player.
+- (void)handOverControls;
 
 @end
 

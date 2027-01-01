@@ -1454,3 +1454,5 @@ This requires a YouTube restart to take effect." = "✅ 再生の復帰機能は
 "Low" = "低";
 "Some songs didn't load. Try again to get them all." = "一部の曲を読み込めませんでした。もう一度お試しください。";
 "Some videos didn't load. Try again to get them all." = "一部の動画を読み込めませんでした。もう一度お試しください。";
+"Apple Watch App" = "Apple Watchアプリ";
+"Use the Watch app without Premium. Music plays from your phone." = "PremiumなしでWatchアプリを使えます。音楽はiPhoneから再生されます。";

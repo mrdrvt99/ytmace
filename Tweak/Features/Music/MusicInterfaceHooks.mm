@@ -383,6 +383,75 @@ static void YTMACEMiniUnroundArtwork(void) {
 
 static __weak UIView *YTMACEMiniView;
 
+extern void YTMACERefreshBarGlass(void);
+extern BOOL YTMACEBarHasGlass(UIView *bar);
+
+// iOS draws glass from a shared layer. Letting go of the player after pulling
+// it up part way can leave the glass out of it: still there, but not drawn.
+// Setting the effect again puts it back.
+void YTMACERefreshGlass(UIVisualEffectView *glass) {
+    if (![glass isKindOfClass:UIVisualEffectView.class] || glass.effect == nil || glass.window == nil) return;
+    if (glass.layer.superlayer != glass.superview.layer) return;
+    [UIView performWithoutAnimation:^{
+        UIVisualEffect *effect = glass.effect;
+        glass.effect = nil;
+        glass.effect = effect;
+    }];
+    YTMACEDebugLog(@"glass", @"glass drawn again in %@", NSStringFromClass(glass.superview.class));
+}
+
+// iOS blurs a scroll view's edges next to glass. The song title in the mini
+// player is one small scroll view, so all of it got blurred.
+static void YTMACEHideEdgeEffects(UIView *view) {
+    if (![view isKindOfClass:UIScrollView.class]) return;
+    for (NSString *name in @[@"topEdgeEffect", @"bottomEdgeEffect", @"leftEdgeEffect", @"rightEdgeEffect"]) {
+        SEL getter = NSSelectorFromString(name);
+        if (![view respondsToSelector:getter]) continue;
+        id effect = ((id (*)(id, SEL))objc_msgSend)(view, getter);
+        if ([effect respondsToSelector:@selector(setHidden:)])
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, @selector(setHidden:), YES);
+    }
+}
+
+// Music fades the mini player and tab bar to 0 while the player is pulled up.
+// iOS stops drawing glass at 0 and, if the player is let go early, doesn't
+// start again. Under 0.01 counts as 0, so they stay just above that, too faint
+// to see, and ignore touches meanwhile as a view at 0 would.
+static const CGFloat YTMACEGlassFaintAlpha = 0.012;
+static IMP OriginalMiniSetAlpha, OriginalBarSetAlpha, OriginalMiniPointInside, OriginalBarPointInside;
+
+static BOOL YTMACEMiniPointInside(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
+    if (self.alpha <= YTMACEGlassFaintAlpha + 0.001) return NO;
+    return ((BOOL (*)(id, SEL, CGPoint, id))OriginalMiniPointInside)(self, _cmd, point, event);
+}
+
+static BOOL YTMACEBarPointInside(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
+    if (self.alpha <= YTMACEGlassFaintAlpha + 0.001) return NO;
+    return ((BOOL (*)(id, SEL, CGPoint, id))OriginalBarPointInside)(self, _cmd, point, event);
+}
+
+static void YTMACEMiniSetAlpha(UIView *self, SEL _cmd, CGFloat alpha) {
+    if (alpha <= 0.0 && [self viewWithTag:YTMACEMiniGlassTag] != nil) alpha = YTMACEGlassFaintAlpha;
+    ((void (*)(id, SEL, CGFloat))OriginalMiniSetAlpha)(self, _cmd, alpha);
+}
+
+static void YTMACEBarSetAlpha(UIView *self, SEL _cmd, CGFloat alpha) {
+    if (alpha <= 0.0 && YTMACEBarHasGlass(self)) alpha = YTMACEGlassFaintAlpha;
+    ((void (*)(id, SEL, CGFloat))OriginalBarSetAlpha)(self, _cmd, alpha);
+}
+
+static void YTMACERefreshMiniGlassSoon(void) {
+    static NSUInteger latest;
+    const NSUInteger request = ++latest;
+    for (NSNumber *delay in @[@0.05, @0.3, @0.8]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (request != latest) return;
+            YTMACERefreshGlass([YTMACEMiniView viewWithTag:YTMACEMiniGlassTag]);
+            YTMACERefreshBarGlass();
+        });
+    }
+}
+
 // The mini player doesn't lay out in step with the artwork's animation, so
 // the corners follow the player view's own size: off when it grows, and the
 // mini player re-rounds them once it has shrunk back.
@@ -396,6 +465,7 @@ static void YTMACEPlayerViewLayout(UIView *self, SEL _cmd) {
         if ([mini respondsToSelector:playerGetter] && ((id (*)(id, SEL))objc_msgSend)(mini, playerGetter) == self) {
             YTMACEDebugLog(@"glass", @"mini artwork shrank, re-rounding");
             [mini setNeedsLayout];
+            YTMACERefreshMiniGlassSoon();
         }
     }
     if (CGRectGetHeight(self.bounds) > 80.0 && [YTMACEMiniRoundedViews() containsObject:self]) {
@@ -481,10 +551,12 @@ static void YTMACEMiniLayout(UIView *self, SEL _cmd) {
     SEL carouselGetter = NSSelectorFromString(@"queueCarouselView");
     UIView *carousel = [self respondsToSelector:carouselGetter] ? ((id (*)(id, SEL))objc_msgSend)(self, carouselGetter) : nil;
     if ([carousel isKindOfClass:UIView.class]) {
+        YTMACEHideEdgeEffects(carousel);
         NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithArray:carousel.subviews];
         while (stack.count) {
             UIView *v = stack.lastObject;
             [stack removeLastObject];
+            YTMACEHideEdgeEffects(v);
             CGSize size = v.bounds.size;
             if (size.width >= 36.0 && size.width <= 60.0 && fabs(size.width - size.height) < 1.0) {
                 v.layer.cornerCurve = kCACornerCurveContinuous;
@@ -621,6 +693,10 @@ void YTMACEInstallMusicInterfaceHooks(void) {
                                                 usingBlock:^(NSNotification *note) { YTMACEKeepWindowDark(note); }];
     YTMACEInstallInstanceHook(@"YTMMiniPlayerView", @"setBackgroundColor:",
                               (IMP)YTMACEMiniSetBackground, &OriginalMiniSetBackground);
+    YTMACEInstallInstanceHook(@"YTMMiniPlayerView", @"setAlpha:", (IMP)YTMACEMiniSetAlpha, &OriginalMiniSetAlpha);
+    YTMACEInstallInstanceHook(@"YTPivotBarView", @"setAlpha:", (IMP)YTMACEBarSetAlpha, &OriginalBarSetAlpha);
+    YTMACEInstallInstanceHook(@"YTMMiniPlayerView", @"pointInside:withEvent:", (IMP)YTMACEMiniPointInside, &OriginalMiniPointInside);
+    YTMACEInstallInstanceHook(@"YTPivotBarView", @"pointInside:withEvent:", (IMP)YTMACEBarPointInside, &OriginalBarPointInside);
     YTMACEInstallInstanceHook(@"YTMMiniPlayerView", @"layoutSubviews", (IMP)YTMACEMiniLayout, &OriginalMiniLayout);
     YTMACEInstallInstanceHook(@"YTPlayerView", @"layoutSubviews",
                               (IMP)YTMACEPlayerViewLayout, &OriginalPlayerViewLayout);

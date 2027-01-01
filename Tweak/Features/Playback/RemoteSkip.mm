@@ -1,6 +1,7 @@
 #import "../../YTMACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
+#import "../Downloads/DownloadLog.h"
 
 #import <MediaPlayer/MediaPlayer.h>
 #import <UIKit/UIKit.h>
@@ -32,7 +33,11 @@ static id YTMACERemotePlayer(UIViewController *controller, NSUInteger depth) {
     return YTMACERemotePlayer(controller.presentedViewController, depth + 1);
 }
 
+// True while the downloads player owns the lock screen controls.
+static BOOL YTMACEDownloadRemoteActive;
+
 static MPRemoteCommandHandlerStatus YTMACERemoteSkip(double direction) {
+    if (YTMACEDownloadRemoteActive) return MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
     NSInteger interval = YTMACERemoteSkipInterval();
     if (interval <= 0) return MPRemoteCommandHandlerStatusCommandFailed;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -64,8 +69,77 @@ static BOOL YTMACENowPlayingScrubOff(void) {
     return YTMACEFeatureEnabled(YTMACENowPlayingScrubKey);
 }
 
-// True while the downloads player owns the lock screen controls.
-static BOOL YTMACEDownloadRemoteActive;
+#pragma mark - The app's own lock screen targets
+
+// A command calls every target added to it, so with a download playing, Next
+// also skipped in the app's own player and both played at once. The app's
+// targets are taken off while the downloads player has the controls.
+@interface YTMACERemoteTarget : NSObject
+@property(nonatomic, strong) MPRemoteCommand *command;
+@property(nonatomic, weak) id target;
+@property(nonatomic, assign) SEL action;
+@end
+@implementation YTMACERemoteTarget
+@end
+
+static NSMutableArray<YTMACERemoteTarget *> *YTMACEAppTargets;
+static BOOL YTMACEMovingTargets;
+static IMP OriginalAddTarget, OriginalRemoveTargetAction, OriginalRemoveTarget;
+
+static void YTMACEForgetTarget(id command, id target, SEL action) {
+    if (YTMACEMovingTargets) return;
+    @synchronized (YTMACEAppTargets) {
+        [YTMACEAppTargets filterUsingPredicate:[NSPredicate predicateWithBlock:
+            ^BOOL(YTMACERemoteTarget *entry, __unused NSDictionary *bindings) {
+            id owner = entry.target;
+            if (owner == nil) return NO;
+            return entry.command != command || (target != nil && owner != target) ||
+                (action != NULL && entry.action != action);
+        }]];
+    }
+}
+
+static void YTMACEAddTarget(id receiver, SEL selector, id target, SEL action) {
+    if (target != nil && action != NULL) {
+        YTMACEForgetTarget(receiver, target, action);
+        YTMACERemoteTarget *entry = [YTMACERemoteTarget new];
+        entry.command = receiver;
+        entry.target = target;
+        entry.action = action;
+        @synchronized (YTMACEAppTargets) { [YTMACEAppTargets addObject:entry]; }
+        // Added for real once the downloads player lets go.
+        if (YTMACEDownloadRemoteActive) return;
+    }
+    ((void (*)(id, SEL, id, SEL))OriginalAddTarget)(receiver, selector, target, action);
+}
+
+static void YTMACERemoveTargetAction(id receiver, SEL selector, id target, SEL action) {
+    YTMACEForgetTarget(receiver, target, action);
+    ((void (*)(id, SEL, id, SEL))OriginalRemoveTargetAction)(receiver, selector, target, action);
+}
+
+static void YTMACERemoveTarget(id receiver, SEL selector, id target) {
+    YTMACEForgetTarget(receiver, target, NULL);
+    ((void (*)(id, SEL, id))OriginalRemoveTarget)(receiver, selector, target);
+}
+
+static void YTMACESetAppTargetsAttached(BOOL attached) {
+    if (OriginalAddTarget == NULL || OriginalRemoveTargetAction == NULL) return;
+    NSArray<YTMACERemoteTarget *> *entries = nil;
+    @synchronized (YTMACEAppTargets) { entries = YTMACEAppTargets.copy; }
+    YTMACEMovingTargets = YES;
+    for (YTMACERemoteTarget *entry in entries) {
+        id target = entry.target;
+        if (target == nil) continue;
+        if (attached) {
+            ((void (*)(id, SEL, id, SEL))OriginalAddTarget)(entry.command, @selector(addTarget:action:), target, entry.action);
+        } else {
+            ((void (*)(id, SEL, id, SEL))OriginalRemoveTargetAction)(entry.command, @selector(removeTarget:action:), target, entry.action);
+        }
+    }
+    YTMACEMovingTargets = NO;
+    YTMACEDownloadLog(@"library", @"app remote targets %@ count=%lu", attached ? @"back on" : @"off", (unsigned long)entries.count);
+}
 
 static void YTMACERemoteSetEnabled(id receiver, SEL selector, BOOL enabled) {
     MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
@@ -119,7 +193,10 @@ static void YTMACEEnsureRemoteHook(void) {
 }
 
 extern "C" void YTMACESetDownloadRemoteActive(BOOL active) {
-    YTMACEDownloadRemoteActive = active;
+    if (YTMACEDownloadRemoteActive != active) {
+        YTMACEDownloadRemoteActive = active;
+        YTMACESetAppTargetsAttached(!active);
+    }
     if (!active) return;
     YTMACEEnsureRemoteHook();
     MPRemoteCommandCenter *center = MPRemoteCommandCenter.sharedCommandCenter;
@@ -137,6 +214,14 @@ extern "C" void YTMACESetDownloadRemoteActive(BOOL active) {
 }
 
 __attribute__((constructor)) static void YTMACEInstallRemoteSkip(void) {
+    // Before the app adds its targets.
+    YTMACEAppTargets = [NSMutableArray array];
+    YTMACEInstallInstanceHook(@"MPRemoteCommand", @"removeTarget:action:",
+                              (IMP)YTMACERemoveTargetAction, &OriginalRemoveTargetAction);
+    YTMACEInstallInstanceHook(@"MPRemoteCommand", @"removeTarget:",
+                              (IMP)YTMACERemoveTarget, &OriginalRemoveTarget);
+    YTMACEInstallInstanceHook(@"MPRemoteCommand", @"addTarget:action:",
+                              (IMP)YTMACEAddTarget, &OriginalAddTarget);
     void (^install)(void) = ^{
         if (!YTMACERemoteHookInstalled &&
             YTMACERemoteSkipInterval() <= 0 && !YTMACENowPlayingScrubOff()) return;

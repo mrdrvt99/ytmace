@@ -80,6 +80,7 @@ YTMACE_FILES = \
 	Tweak/Features/Music/MusicInterfaceHooks.mm \
 	Tweak/Features/Music/MusicExtrasHooks.mm \
 	Tweak/Features/Music/MusicDownloadHooks.mm \
+	Tweak/Features/Music/MusicWatch.mm \
 	Tweak/Features/Music/MusicActionBar.mm \
 	Tweak/Features/Music/MusicMenuHooks.mm \
 	Tweak/Settings/MusicSettingsEntry.mm \

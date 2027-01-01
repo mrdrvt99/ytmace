@@ -14,6 +14,7 @@ News, test builds and giveaways: [Telegram](https://t.me/ytkace)
 | Volume | Volume bar in the player, Volume Boost past 100%, and swipe on the artwork for volume or brightness |
 | SponsorBlock | Skip the non-music parts of music videos |
 | Return YouTube Dislike | Dislike counts on every song |
+| Apple Watch | The YouTube Music Watch app without Premium: browse Home, your Library, playlists and downloads, and control what your phone plays |
 | Interface | Light theme (or follow the system), OLED, Low Contrast, Liquid Glass, tab bar editing, hidden buttons and menu cleanup |
 | Settings | YTMACE in the account menu, searchable settings, backup and restore, Experiments for YouTube Music's test features, and 17 languages |
 
@@ -22,14 +23,15 @@ News, test builds and giveaways: [Telegram](https://t.me/ytkace)
 - **iOS:** 15.0 and newer (tweak packages); the prebuilt IPAs follow their YouTube Music base
 - **Architecture:** arm64
 - **YouTube Music:** 8.21.3 and newer
-- **YTMACE:** 0.2.1
+- **YTMACE:** 0.2.2
 
-YouTube Music 9.51 requires iOS 17, so two IPAs are published:
+YouTube Music 9.51 requires iOS 17, so there is a separate IPA for iOS 16, and one with the Apple Watch app:
 
 | IPA | YouTube Music base | iOS |
 | --- | --- | --- |
-| `YTMACE_0.2.1_YouTubeMusic_iOS16_9.39.2.ipa` | 9.39.2 | 16.0 and newer |
-| `YTMACE_0.2.1_YouTubeMusic_9.51.1.ipa` | 9.51.1 | 17.0 and newer |
+| `YTMACE_0.2.2_YouTubeMusic_iOS16_9.39.2.ipa` | 9.39.2 | 16.0 and newer |
+| `YTMACE_0.2.2_YouTubeMusic_9.51.1.ipa` | 9.51.1 | 17.0 and newer |
+| `YTMACE_0.2.2_YouTubeMusic_Watch_9.51.1.ipa` | 9.51.1 with the Watch app | 17.0 and newer, watchOS 10 and newer |
 
 Pick the 9.51.1 build unless you are on iOS 16. On iOS 15, use the tweak package with YouTube Music 8.21.3, the last version for iOS 15.
 
@@ -45,6 +47,8 @@ Rootless and roothide packages are both published. The repository page also has 
 [Add to Sileo](https://itzzace.github.io/ytmace/) button.
 
 **Sideloaded.** Download the IPA from the [latest release](https://github.com/itzzace/ytmace/releases/latest) and install it with TrollStore, AltStore, SideStore or LiveContainer.
+
+**Apple Watch.** Install the Watch IPA with a sideloading app that supports Watch apps, such as BariStore. Then turn on **Apple Watch App** in YTMACE settings under Playback & Ads and restart YouTube Music. Music plays from your phone, so keep it nearby.
 
 ## Build
 

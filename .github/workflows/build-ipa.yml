@@ -18,6 +18,11 @@ on:
         required: false
         default: "https://www.dropbox.com/scl/fi/93spr581xighiiy3c3i8z/com.google.ios.youtubemusic-9.39.2-decrypted.ipa?rlkey=2npzv15u3j3gbubxl9fok6euk&st=scbqdfsg&dl=1"
         type: string
+      ipa_url_watch:
+        description: YouTube Music IPA URL with the Apple Watch app inside (iOS 17+). Leave empty to skip the Watch IPA.
+        required: false
+        default: "https://www.dropbox.com/scl/fi/t89byd9dn3fzqdduthgcz/com.google.ios.youtubemusic-9.51.1-with-watch.ipa?rlkey=zgm47q4tfcfueis92kvjuulce&st=wclmqv9r&dl=1"
+        type: string
 
 permissions:
   contents: read
@@ -25,6 +30,32 @@ permissions:
 jobs:
   build:
     uses: ./.github/workflows/build-deb.yml
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - name: Collect IPA bases
+        id: targets
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+          IPA_URL_IOS17: ${{ inputs.ipa_url_ios17 }}
+          IPA_URL_WATCH: ${{ inputs.ipa_url_watch }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          targets = [{"label": "ios16", "url": os.environ["IPA_URL"]}]
+          second = os.environ.get("IPA_URL_IOS17", "").strip()
+          if second:
+              targets.append({"label": "ios17", "url": second})
+          watch = os.environ.get("IPA_URL_WATCH", "").strip()
+          if watch:
+              targets.append({"label": "watch", "url": watch})
+          print("targets=" + json.dumps(targets))
+          PY
 
   package:
     needs: build
@@ -94,8 +125,14 @@ jobs:
           PY
           )"
           suffix=""
-          if [[ "$TARGET" == "ios16" ]]; then
+          if [ "${{ matrix.target.label }}" = "ios16" ]; then
             suffix="_iOS16"
+          elif [ "${{ matrix.target.label }}" = "watch" ]; then
+            suffix="_Watch"
+            unzip -l YouTubeMusic.ipa | grep '/Watch/.*\.app/Info.plist' >/dev/null
+          else
+            suffix=""
+
           fi
           output="YTMACE_${tweak_version}_YouTubeMusic${suffix}_${music_version}.ipa"
           dylib=deb-root/var/jb/Library/MobileSubstrate/DynamicLibraries/YTMACE.dylib

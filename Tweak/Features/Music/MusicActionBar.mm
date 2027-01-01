@@ -274,6 +274,43 @@ static void YTMACEApplyDislikes(PBField &likeButton) {
                    YTMACEMusicCountText(count.longLongValue), YTMACEMusicDislikeLabels);
 }
 
+// The Download button is field 1218 of its element; field 9 in it is what a tap
+// sends. Some accounts get that empty, so tapping does nothing. They get the
+// Premium command other free accounts have, which starts our download instead.
+static bool YTMACEFillDownloadCommand(PBField &button) {
+    std::vector<PBField> outer, element, download;
+    if (!PBParse(button.bytes, outer)) return false;
+    for (PBField &wrapper : outer) {
+        if (wrapper.number != 10 || wrapper.type != 2) continue;
+        element.clear();
+        if (!PBParse(wrapper.bytes, element)) return false;
+        for (PBField &body : element) {
+            if (body.number != 1218 || body.type != 2) continue;
+            download.clear();
+            if (!PBParse(body.bytes, download)) return false;
+            size_t at = download.size();
+            for (size_t i = 0; i < download.size(); i++) {
+                if (download[i].number == 9 && download[i].type == 2) {
+                    if (download[i].bytes.size() > 16) return false;
+                    download.erase(download.begin() + i);
+                    at = i;
+                    break;
+                }
+                if (download[i].number > 9) { at = i; break; }
+            }
+            std::string command = PBSerialize({PBField{2, 2, 0, "PApremium_upsell"}, PBField{3, 2, 0, "igkCCA4%3D"}});
+            for (uint64_t number : {2, 1, 443434441, 169495254, 1, 170382688, 204158123, 169495254})
+                command = PBSerialize({PBField{number, 2, 0, command}});
+            download.insert(download.begin() + at, PBField{9, 2, 0, command});
+            body.bytes = PBSerialize(download);
+            wrapper.bytes = PBSerialize(element);
+            button.bytes = PBSerialize(outer);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool YTMACERewriteButtons(std::string &holder, NSArray *order, NSMutableArray *seen) {
     std::vector<PBField> fields;
     if (!PBParse(holder, fields)) return false;
@@ -301,6 +338,9 @@ static bool YTMACERewriteButtons(std::string &holder, NSArray *order, NSMutableA
                 else if (!text.empty() && text.back() != '|') text.push_back('|');
             }
             YTMACEDebugLog(@"actionbar", @"download button %s", text.substr(0, 1500).c_str());
+        }
+        if ([name isEqualToString:@"Download"] && YTMACEDownloadsEnabled() && YTMACEFillDownloadCommand(buttons[i])) {
+            YTMACEDebugLog(@"actionbar", @"download button had no command, added one");
         }
         if ([name isEqualToString:@"Like"]) YTMACEApplyDislikes(buttons[i]);
         if (YTMACEHidden(name)) continue;
